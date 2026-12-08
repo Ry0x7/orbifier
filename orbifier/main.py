@@ -3,13 +3,14 @@ main.py – Application entry point and main loop.
 """
 
 import os
-import sys
 import time
 
 from . import config
 from .ui import Colors, print_color, print_banner, print_menu, show_credits
 from .faker import GameFaker, manual_mode
 from .discord_db import DiscordGamesDB, database_mode
+from .quest_board_cli import quest_board_mode, session_cleanup
+from .quests import QuestTracker
 from .steam import steam_quest_mode
 from .updater import auto_update
 from .errors import DatabaseLoadError
@@ -25,53 +26,79 @@ def _run_update_check() -> None:
         pass
 
 
+def _cleanup_session_quests(tracker) -> None:
+    """Apply the one session-cleanup decision when the menu closes."""
+    if not tracker.quests:
+        return
+    cleanup = session_cleanup()
+    count = len(tracker.quests)
+    if cleanup.stop_quests:
+        tracker.stop_all(clean_files=cleanup.clean_files)
+    print_color(cleanup.exit_text(count), cleanup.exit_color)
+
+
 def main() -> None:
     """Main application loop."""
     _run_update_check()
 
     print_banner()
-    print_color("Initializing Discord Orb Quest Faker...", Colors.CYAN)
-    print_color("[*] Connecting to Discord API...", Colors.GRAY)
 
+    db = None
     try:
         db = DiscordGamesDB()
     except DatabaseLoadError as e:
-        print_color(f"[ERROR] {e}", Colors.RED, bold=True)
-        sys.exit(1)
+        print_color(f"[!] Game database unavailable: {e}", Colors.YELLOW)
+        print_color("[*] Starting without it; Quest Board and Steam Quest still work.", Colors.GRAY)
 
     faker = GameFaker()
-    print_color("[OK] Ready to fake some games!", Colors.GREEN)
+    tracker = QuestTracker(config.QUEST_MINUTES * 60)
+    print_color("[OK] Ready.", Colors.GREEN)
     time.sleep(0.5)
 
-    while True:
-        try:
-            os.system('cls' if os.name == 'nt' else 'clear')
-            print_banner()
+    try:
+        while True:
+            try:
+                os.system('cls' if os.name == 'nt' else 'clear')
+                print_banner()
 
-            if db.source:
-                print_color(f"   Active Database: {db.source} ({len(db.games)} games)", Colors.GRAY)
+                if db is not None and db.source:
+                    print_color(f"[*] Active database: {db.source} · {len(db.games):,} games", Colors.GRAY)
 
-            print_menu()
-            choice = input(f"{Colors.BOLD}Select option{Colors.RESET} [1-5]: ").strip().lstrip('\ufeff')
+                print_menu()
+                choice = input(f"{Colors.BOLD}Select an option{Colors.RESET} [1-6]: ").strip().lstrip('\ufeff')
 
-            if choice == '1':
-                database_mode(db, faker)
-            elif choice == '2':
-                manual_mode(faker)
-            elif choice == '3':
-                steam_quest_mode(faker)
-            elif choice == '4':
-                show_credits()
-            elif choice == '5':
-                print_color(f"\n[*] Thanks for using Orb Quest Faker!", Colors.CYAN, bold=True)
-                print_color(f"[*] Developed by {config.DEVELOPER}", Colors.GRAY)
-                print_color("\n[*] May your orbs be plentiful!", Colors.MAGENTA)
+                if choice == '1':
+                    if db is None:
+                        try:
+                            db = DiscordGamesDB()
+                        except DatabaseLoadError as e:
+                            print_color(f"[ERROR] Game database unavailable: {e}", Colors.RED, bold=True)
+                            print_color("[!] Check your connection, then try again.", Colors.YELLOW)
+                            time.sleep(config.SLEEP_LONG)
+                            continue
+                        print_color(f"[OK] Game database loaded: {db.source} · {len(db.games):,} games.", Colors.GREEN)
+                        time.sleep(config.SLEEP_SHORT)
+                    database_mode(db, faker)
+                elif choice == '2':
+                    quest_board_mode(db, faker, tracker)
+                elif choice == '3':
+                    manual_mode(faker)
+                elif choice == '4':
+                    steam_quest_mode(faker)
+                elif choice == '5':
+                    show_credits()
+                elif choice == '6':
+                    print_color(f"\n[*] Thanks for using Orbifier.", Colors.CYAN, bold=True)
+                    print_color(f"[*] Developed by {config.DEVELOPER}.", Colors.GRAY)
+                    print_color("[*] May your orbs be plentiful.", Colors.MAGENTA)
+                    break
+                else:
+                    print_color("\n[ERROR] Enter a number from 1 to 6.", Colors.RED)
+                    time.sleep(config.SLEEP_SHORT)
+
+            except KeyboardInterrupt:
+                print_color("\n\n[!] Interrupted.", Colors.YELLOW)
+                print_color("[*] Thanks for using Orbifier.\n", Colors.CYAN)
                 break
-            else:
-                print_color("\n[ERROR] Invalid option - try 1, 2, 3, 4 or 5", Colors.RED)
-                time.sleep(config.SLEEP_SHORT)
-
-        except KeyboardInterrupt:
-            print_color("\n\n[!] Interrupted by user", Colors.YELLOW)
-            print_color("[*] Thanks for using Orb Quest Faker!\n", Colors.CYAN)
-            break
+    finally:
+        _cleanup_session_quests(tracker)

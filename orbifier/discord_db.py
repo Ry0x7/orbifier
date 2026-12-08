@@ -24,32 +24,31 @@ class DiscordGamesDB:
 
     def _load(self):
         """Load games from Discord API or GitHub backup."""
-        print_color("\n[*] Loading games database...", Colors.YELLOW)
+        print_color("\n[*] Loading the game database...", Colors.YELLOW)
         if self._load_from_discord_api():
             return
-        print_color("[!] Discord API unavailable, using GitHub backup...", Colors.YELLOW)
+        print_color("[!] Discord API unavailable. Using the GitHub backup...", Colors.YELLOW)
         if self._load_from_github():
             return
-        raise DatabaseLoadError("Could not load games database from any source.")
+        raise DatabaseLoadError("Could not load the game database from any source.")
 
     def _load_from_discord_api(self) -> bool:
         try:
             loading_animation("Connecting to Discord API", 1.0)
             self.games = fetch_json(config.DISCORD_API_URL, headers=config.DISCORD_HEADERS)
-            self.source = "Discord Official API"
-            print_color(f"[OK] Loaded {len(self.games)} games from Discord API", Colors.GREEN, bold=True)
-            print_color("[*] Using LIVE database (fresh from Discord's servers)", Colors.CYAN)
+            self.source = "Discord API"
+            print_color(f"[OK] Loaded {len(self.games):,} games from the Discord API.", Colors.GREEN, bold=True)
             return True
         except NetworkError as e:
-            print_color(f"[!] Discord API error: {e}", Colors.YELLOW)
+            print_color(f"[!] Discord API unavailable: {e}", Colors.YELLOW)
             return False
 
     def _load_from_github(self) -> bool:
         try:
             loading_animation("Fetching GitHub backup", 1.0)
             self.games = fetch_json(config.GITHUB_BACKUP_URL, timeout=config.REQUEST_TIMEOUT_LONG)
-            self.source = "GitHub Backup"
-            print_color(f"[OK] Loaded {len(self.games)} games from GitHub", Colors.GREEN, bold=True)
+            self.source = "GitHub backup"
+            print_color(f"[OK] Loaded {len(self.games):,} games from the GitHub backup.", Colors.GREEN, bold=True)
             return True
         except NetworkError as e:
             print_color(f"[ERROR] GitHub backup failed: {e}", Colors.RED)
@@ -144,19 +143,20 @@ def _pick_discord_game(db: DiscordGamesDB, query: str) -> dict | None:
     loading_animation(f"Searching for '{query}'", 0.8)
     matches = db.search_games(query)
     if not matches:
-        print_color(f"\n[ERROR] No games found for '{query}'", Colors.RED)
-        print_color("[!] Try a different search term or abbreviation", Colors.YELLOW)
+        print_color(f"\n[!] No games match \"{query}\". Try a shorter name or an abbreviation.",
+                    Colors.YELLOW)
         time.sleep(config.SLEEP_LONG)
         return None
 
-    print(f"\n{Colors.BOLD}{Colors.GREEN}Found {len(matches)} game(s):{Colors.RESET}\n")
+    found = f"{len(matches)} {'game' if len(matches) == 1 else 'games'}"
+    print(f"\n{Colors.BOLD}{Colors.GREEN}Found {found}:{Colors.RESET}\n")
     print(f"{Colors.GRAY}{'─' * 75}{Colors.RESET}")
     for idx, game in enumerate(matches, 1):
         name    = game.get('name', 'Unknown')
         game_id = game.get('id', 'N/A')
         aliases = game.get('aliases', [])
         print(f"{Colors.BOLD}{Colors.CYAN}{idx:2d}.{Colors.RESET} {Colors.WHITE}{name}{Colors.RESET}"
-              f"  {Colors.GRAY}[app id {game_id}]{Colors.RESET}")
+              f"  {Colors.GRAY}[app ID {game_id}]{Colors.RESET}")
         if aliases:
             alias_str = ', '.join(aliases[:3])
             if len(aliases) > 3:
@@ -166,7 +166,8 @@ def _pick_discord_game(db: DiscordGamesDB, query: str) -> dict | None:
             print(f"{Colors.GRAY}{'─' * 75}{Colors.RESET}")
     print()
 
-    raw = input(f"{Colors.BOLD}Select [1-{len(matches)}]{Colors.RESET} (or 'back'): ").strip()
+    raw = input(f"{Colors.BOLD}Select a game{Colors.RESET} [1-{len(matches)}] "
+                "(b = back): ").strip()
     if raw.lower() in ('back', 'b', ''):
         return None
     try:
@@ -174,7 +175,7 @@ def _pick_discord_game(db: DiscordGamesDB, query: str) -> dict | None:
         if not 1 <= idx <= len(matches):
             raise ValueError
     except ValueError:
-        print_color("\n[ERROR] Enter a valid number", Colors.RED)
+        print_color(f"\n[ERROR] Choose a number from 1 to {len(matches)}.", Colors.RED)
         time.sleep(config.SLEEP_SHORT)
         return None
     return matches[idx - 1]
@@ -185,12 +186,12 @@ def _resolve_discord_exe(db: DiscordGamesDB, game: dict) -> str | None:
     exe_name = db.get_win32_executable(game)
     if exe_name:
         return exe_name
-    print_color("\n[ERROR] No Windows executable found for this game", Colors.RED)
-    print_color("[!] This game might not have a Windows version or executable data", Colors.YELLOW)
-    if ask_confirm("Enter executable name manually?"):
+    print_color("\n[!] No Windows executable for this game. "
+                "It may not have a Windows build.", Colors.YELLOW)
+    if ask_confirm("Enter an executable name instead", allow_delete=False):
         exe_name = input(f"{Colors.BOLD}Executable name:{Colors.RESET} ").strip()
         if not exe_name:
-            print_color("\n[!] Operation cancelled", Colors.YELLOW)
+            print_color("\n[!] Launch cancelled.", Colors.YELLOW)
             time.sleep(config.SLEEP_SHORT)
             return None
         return exe_name
@@ -198,15 +199,14 @@ def _resolve_discord_exe(db: DiscordGamesDB, game: dict) -> str | None:
 
 
 def database_mode(db: DiscordGamesDB, faker) -> None:
-    """Database search mode."""
-    print_boxed_title("DATABASE SEARCH", width=50, color=Colors.CYAN)
-    print_color(f"[*] Database: {db.source}", Colors.CYAN)
-    print_color(f"[*] Total games available: {len(db.games)}", Colors.GRAY)
-    print_color("\n[*] Search by name or abbreviation", Colors.CYAN)
+    """Search Discord's detectable game database."""
+    print_boxed_title("GAME DATABASE", width=50, color=Colors.CYAN)
+    print_color(f"[*] Source: {db.source} · {len(db.games):,} games.", Colors.CYAN)
+    print_color("[*] Search by game name or abbreviation.", Colors.CYAN)
     print_color("[*] Examples: PUBG, Fortnite, League, Valorant, Minecraft", Colors.GRAY)
     print()
 
-    query = input(f"{Colors.BOLD}Search{Colors.RESET} (or 'back'): ").strip()
+    query = input(f"{Colors.BOLD}Search{Colors.RESET} (b = back): ").strip()
     if query.lower() in ('back', 'b', ''):
         return
 
@@ -214,22 +214,22 @@ def database_mode(db: DiscordGamesDB, faker) -> None:
     if not selected:
         return
 
-    loading_animation("Analysing game data", 0.8)
+    loading_animation("Reading game data", 0.8)
     exe_name = _resolve_discord_exe(db, selected)
     if not exe_name:
         return
 
     all_exes = db.get_all_executables(selected)
 
-    print(f"\n{Colors.BOLD}Game Information:{Colors.RESET}")
-    print(f"  Name:               {Colors.CYAN}{selected.get('name')}{Colors.RESET}")
-    print(f"  ID:                 {Colors.GRAY}{selected.get('id')}{Colors.RESET}")
-    print(f"  Primary Executable: {Colors.GREEN}{exe_name}{Colors.RESET}")
+    print(f"\n{Colors.BOLD}Game details:{Colors.RESET}")
+    print(f"  Name:            {Colors.CYAN}{selected.get('name')}{Colors.RESET}")
+    print(f"  Discord app ID:  {Colors.GRAY}{selected.get('id')}{Colors.RESET}")
+    print(f"  Executable:      {Colors.GREEN}{exe_name}{Colors.RESET}")
     if len(all_exes) > 1:
         print(f"  {Colors.GRAY}Other executables: {', '.join(all_exes[1:3])}{Colors.RESET}")
         if len(all_exes) > 3:
-            print(f"  {Colors.GRAY}(+{len(all_exes) - 3} more executables available){Colors.RESET}")
-    raw_dir = input("Output folder (blank for Desktop default): ").strip().strip('"')
+            print(f"  {Colors.GRAY}(+{len(all_exes) - 3} more){Colors.RESET}")
+    raw_dir = input("Output folder (blank = Desktop default): ").strip().strip('"')
     from pathlib import Path
     output_dir = Path(raw_dir).expanduser() if raw_dir else None
     try:
@@ -239,19 +239,19 @@ def database_mode(db: DiscordGamesDB, faker) -> None:
         return
     print(f"  Path: {Colors.GRAY}{target}{Colors.RESET}")
     if target.exists():
-        print_color("  [*] Existing executable found (will be overwritten if launched).", Colors.YELLOW)
+        print_color("  [!] An existing game file will be replaced.", Colors.YELLOW)
 
     choice = ask_confirm()
     if choice == 'delete':
         res = faker.delete_fake_game(exe_name, output_dir=output_dir)
         if res.get("executable") and res["executable"][1]:
-            print_color(f"[OK] Deleted executable: {res['executable'][0]}", Colors.GREEN)
+            print_color(f"[OK] Deleted game file: {res['executable'][0]}", Colors.GREEN)
         else:
-            print_color("[*] No existing executable found to delete.", Colors.YELLOW)
+            print_color("[!] No game file found to delete.", Colors.YELLOW)
         time.sleep(config.SLEEP_SHORT)
         return
     elif not choice:
-        print_color("\n[!] Operation cancelled", Colors.YELLOW)
+        print_color("\n[!] Launch cancelled.", Colors.YELLOW)
         time.sleep(config.SLEEP_SHORT)
         return
 
@@ -259,9 +259,5 @@ def database_mode(db: DiscordGamesDB, faker) -> None:
     if result:
         print()
         faker.launch_executable(result)
-        print_color("\n[OK] Setup complete! Discord should detect the game.", Colors.GREEN, bold=True)
-        print_color("[!] IMPORTANT: Discord MUST be running for the spoofing to work", Colors.YELLOW)
-        print_color("[*] Keep the process running until quest is complete", Colors.CYAN)
-        print_color("[*] TIP: Run this tool again to emulate another game simultaneously!", Colors.MAGENTA)
 
     input(f"\n{Colors.GRAY}Press Enter to continue...{Colors.RESET}")

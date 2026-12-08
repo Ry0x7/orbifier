@@ -261,20 +261,36 @@ class TestQuestTracker:
         assert not runtime_dir.exists()
         assert not exe.exists()
 
+    def test_stop_removes_registered_extra_paths(self, tmp_path):
+        tracker, _clock = make_tracker()
+        exe = tmp_path / "game.exe"
+        exe.write_bytes(b"x")
+        manifest = tmp_path / "steamapps" / "appmanifest_123.acf"
+        manifest.parent.mkdir()
+        manifest.write_text("manifest")
+        quest = tracker.add("Game", FakeProc(), exe, cleanup_root=tmp_path,
+                            cleanup_extra=(manifest,))
+        tracker.stop(quest)
+        assert not exe.exists()
+        assert not manifest.exists()
+
     def test_stop_without_clean_stops_process_and_keeps_files(self, tmp_path):
         tracker, _clock = make_tracker()
         exe = tmp_path / "game.exe"
         exe.write_bytes(b"x")
         helper = tmp_path / "helper.pyw"
         helper.write_text("x")
+        manifest = tmp_path / "appmanifest_1.acf"
+        manifest.write_text("x")
         proc = FakeProc()
         quest = tracker.add("Game", proc, exe, cleanup_root=tmp_path,
-                            cleanup_files=(helper,))
+                            cleanup_files=(helper,), cleanup_extra=(manifest,))
         tracker.stop(quest, clean_files=False)
         assert proc.terminated
         assert tracker.quests == []
         assert exe.exists()
         assert helper.exists()
+        assert manifest.exists()
 
     def test_stop_all_without_clean_keeps_each_exe(self, tmp_path):
         tracker, _clock = make_tracker()

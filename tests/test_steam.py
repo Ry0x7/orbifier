@@ -5,7 +5,8 @@ import pytest
 from orbifier import faker, steam
 
 from orbifier.steam import (
-    _pick_windows_exe, sanitize_installdir, sanitize_executable, steam_fake_exe_path,
+    _pick_windows_exe, sanitize_installdir, sanitize_executable, steam_app_id_from_link,
+    steam_fake_exe_path,
 )
 from orbifier.textmatch import match_score, normalize, NO_MATCH, EXACT
 
@@ -33,6 +34,18 @@ class TestSanitize:
         p = steam_fake_exe_path(Path("C:/Steam"), "Call of Duty®: Modern Warfare® 4", "Game.exe")
         assert p.parent.name == "Call of Duty Modern Warfare 4"
         assert ":" not in str(p)[2:]
+
+
+class TestSteamLink:
+    def test_store_link_returns_app_id(self):
+        assert steam_app_id_from_link(
+            "https://store.steampowered.com/app/2157830/Toxic_Commando/"
+        ) == "2157830"
+
+    def test_non_steam_or_missing_link_returns_blank(self):
+        assert steam_app_id_from_link("https://www.minecraft.net/en-us") == ""
+        assert steam_app_id_from_link(None) == ""
+        assert steam_app_id_from_link("") == ""
 
 
 class TestTextMatch:
@@ -121,11 +134,27 @@ class TestCustomSteamSetup:
 
     def test_cli_can_override_detected_library(self, tmp_path, monkeypatch):
         detected = tmp_path / "Steam"
-        detected.mkdir()
+        (detected / "steamapps").mkdir(parents=True)
         chosen = tmp_path / "OtherLibrary"
+        (chosen / "steamapps").mkdir(parents=True)
         monkeypatch.setattr(steam, "get_steam_path", lambda: detected)
         monkeypatch.setattr("builtins.input", lambda *a: str(chosen))
         assert steam._resolve_steam_path() == chosen
+
+    def test_cli_rejects_a_missing_typed_library(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.setattr(steam, "get_steam_path", lambda: None)
+        missing = tmp_path / "MissingLibrary"
+        monkeypatch.setattr("builtins.input", lambda *a: str(missing))
+        assert steam._resolve_steam_path() is None
+        assert "Steam library not found" in capsys.readouterr().out
+
+    def test_cli_rejects_a_folder_without_steamapps(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.setattr(steam, "get_steam_path", lambda: None)
+        folder = tmp_path / "Documents"
+        folder.mkdir()
+        monkeypatch.setattr("builtins.input", lambda *a: str(folder))
+        assert steam._resolve_steam_path() is None
+        assert "Steam library not found" in capsys.readouterr().out
 
     def test_fc27_metadata_uses_actual_exe(self, monkeypatch):
         monkeypatch.setattr(steam, "loading_animation", lambda *a: None)

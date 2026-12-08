@@ -18,21 +18,22 @@
 
 ## What it is
 
-Discord decides which game you are playing by inspecting visible top-level windows and process names. Orb quests only need that executable name to be detected. Orbifier looks up the exact executable name Discord expects for a game, starts a lightweight keep-alive process under that name, and lists it in an ACTIVE QUESTS panel with a countdown so you can track and stop it when you are done.
+Discord decides which game you are playing by inspecting visible top-level windows and process names. Orb quests only need that executable name to be detected. Orbifier looks up the exact executable name Discord expects for a game, copies a small game file under that name, starts it, and lists it in an ACTIVE QUESTS panel with a countdown so you can track and stop it when you are done.
 It is an **educational project** based on Strykey's [orbshacker](https://github.com/strykey/orbshacker); **use it at your own risk** and read the [Legal](#legal) section before you do.
 
 ## Screens
 
 | | |
 |---|---|
-| ![Home](docs/screenshot-home.png) | ![Database](docs/screenshot-database.png) |
-| **Home**: the main menu, system tray button, and a live strip showing active quests. | **Database**: search Discord's official game list, customize timer duration, and toggle auto-close. |
-| ![Steam](docs/screenshot-steam.png) | ![Active quests](docs/screenshot-active.png) |
-| **Steam**: automated fake appmanifest and executable generation for Steam-verified quests. | **Active quests**: multi-quest tracking with live block progress bars, stop controls, and auto-cleanup. |
+| ![Home](docs/screenshot-home.png) | ![Quest Board](docs/screenshot-quests.png) |
+| **Home**: the six-button main menu, SETTINGS and TRAY, and a live strip of active quests. | **Quest Board**: active quests grouped by campaign, with region filters, quest details, and one-click desktop or Steam launches. |
+| ![Game Database](docs/screenshot-database.png) | ![Steam Quest](docs/screenshot-steam.png) |
+| **Game Database**: search Discord's official game list, choose the output folder, set the timer, and launch or delete the game file. | **Steam Quest**: search the Steam store, choose the install folder and manifest mode, then create and launch the game file. |
+| ![Active quests](docs/screenshot-active.png) | |
+| **Active quests**: multi-quest tracking with live block progress, countdowns, and STOP / STOP ALL controls. | |
 
-The **Quest Board** screen is reachable from the **QUEST BOARD** button on the home grid;
-it lists active quests across regions and can launch supported desktop quests.
-Screenshots may predate this addition; the home grid now has six buttons.
+The **Quest Board** screen is reachable from the **QUEST BOARD** button. It lists active
+quests across regions and can launch a quest's desktop game file or Steam setup directly.
 
 ## Get it
 
@@ -41,7 +42,8 @@ Screenshots may predate this addition; the home grid now has six buttons.
 - **From source:** clone the repo and run `run.bat`. On first run it creates a `.venv` and
   installs `requirements.txt` (Python 3 required).
 - **Console menu:** `run.bat --cli` (or `orbifier.exe --cli`) opens the text menu instead of
-  the window.
+  the window. Its **2. Quest Board** entry lists active quests, filters by region or name,
+  and launches through the same database and Steam paths as the GUI.
 
 | Flag | What happens |
 |---|---|
@@ -51,35 +53,36 @@ Screenshots may predate this addition; the home grid now has six buttons.
 
 ## How a quest run works
 
-1. You pick a game on the Database screen (or type an exe name on Manual EXE), and select the desired timer duration.
+1. You pick a game on the Game Database screen (or type an executable name on Manual EXE) and select the timer duration.
 2. Orbifier copies itself (the frozen exe) or `pythonw.exe` (source run) into
    the selected **OUTPUT FOLDER** under the game's executable name, e.g. `hollow_knight.exe`.
-   Manual and Database screens share this folder selection; it defaults to the
+   That copy is the **game file**.
+   Manual EXE and Game Database screens share this folder selection; it defaults to the
    `OUTPUT_DIR` setting when set, otherwise `Desktop\<FAKE_EXE_DIR>\`.
    Use **BROWSE** or type a directory. The CLI also prompts for an optional output folder.
    On a source run, the copied interpreter's runtime DLLs and Tcl/Tk files live once in
    `_orbifier_runtime_<version>` inside that output folder, so a second game in the same
-   folder reuses it instead of copying again. That folder is removed once the last fake
-   game in it is deleted, and files that were already there are left alone.
+   folder reuses it instead of copying again. That folder is removed once the last game
+   file in it is deleted, and files that were already there are left alone.
 3. It launches that copy with a compact keep-alive window displaying the active game title and countdown timer.
 4. Discord scans running top-level windows, detects the game process name, and treats the game as actively played.
    Discord has to be running for detection to work.
-5. You can keep the keep-alive window open, minimize it, or click **HIDE TO TRAY** to tuck it into the notification area (Discord continues detection while in tray).
+5. You can keep the timer window open, minimize it, or click **TRAY** to tuck it into the notification area (Discord continues detection while in tray).
 6. ACTIVE QUESTS counts down in perfect sync with the keep-alive window. When time elapses:
    - If **AUTO-CLOSE** is on (default), the process terminates; **AUTO-CLEAN**
      removes the `.exe` and empty directories when it is on.
    - If off, STOP terminates the process. STOP and STOP ALL respect **AUTO-CLEAN**;
      when it is off, CLEAR dismisses a stopped row without deleting files.
-   - Explicit DELETE in the setup screens still removes the placeholder files.
+   - Explicit DELETE in the setup screens still removes the game file and helper files.
    - Closing the keep-alive window manually is also a stop; **AUTO-CLEAN** removes
      files when it is on.
    - Closing Orbifier stops active quests when **CLOSE_QUESTS_ON_EXIT** is on (default).
 
 The quest only progresses when the detected process maps to the quest's exact Discord
-application id. Several games share a name (there are multiple "Call of Duty" entries), so
-check the app id shown next to each search result and in the launch confirmation, and pick
-the entry for the exact title the quest names. Search results are ranked (exact name first)
-and capped at 50.
+app ID. Several games share a name (there are multiple "Call of Duty" entries), so
+check the app ID shown next to each search result and in the Game Database launch
+confirmation, and pick the entry for the exact title the quest names. Search results are
+ranked (exact name first) and capped at 50.
 
 ### Troubleshooting
 
@@ -88,11 +91,11 @@ and capped at 50.
 
 ## Quest Board
 
-**QUEST BOARD** is a read-only discovery screen for active Discord quests. It uses the
+**QUEST BOARD** is a discovery and launch screen for active Discord quests. It uses the
 public, unofficial [discordquest.com](https://discordquest.com) dataset and does **not**
 log in to Discord or use a token. It shows:
 
-- quest name, game, Discord app id, reward, task type, and end time;
+- quest name, game, Discord app ID, reward, task type, and end time;
 - a region filter with `ALL`, `GLOBAL`, and the country codes seen in the data;
 - **DESKTOP ONLY** (default), which hides watch-video, console, and activity quests.
 
@@ -100,12 +103,22 @@ Regional variants of one campaign are grouped into a single row. The region line
 either `GLOBAL`, a short country list, `GLOBAL EXCEPT ...`, or `N REGIONS`. Region data is
 informational: Discord decides eligibility, and Orbifier does not bypass region locks.
 
-For `PLAY ON DESKTOP` quests, **LAUNCH** resolves the Discord app id in the game database,
-previews the executable, timer, auto-close setting, and output path, then reuses the same
-fake-process flow as the Database screen. If the app id or executable is missing,
-**FIND GAME** jumps to the Database screen with the game name filled in. Watch-video,
-console, and activity quests can be inspected when **DESKTOP ONLY** is off, but cannot be
-launched by Orbifier. Orbifier does not auto-claim quests.
+For **Play on desktop** quests, **DESKTOP LAUNCH** resolves the Discord app ID in the game
+database and creates and starts the game file in one click; the log shows the executable,
+timer, and game-file path. **STEAM LAUNCH** is enabled when the quest links to a Steam
+store page: it reads that Steam app ID, fetches the app metadata, writes the manifest and
+game file into Steam (installed manifest mode), and starts it, using the path from the
+**STEAM QUEST** screen or the auto-detected library. Neither button asks for confirmation,
+and both add the quest to ACTIVE QUESTS. If the app ID or executable is missing,
+**OPEN DATABASE** opens Game Database with the game name filled in. Watch-video, console,
+and activity quests can be inspected when **DESKTOP ONLY** is off, but cannot be launched
+by Orbifier. Orbifier does not auto-claim quests.
+
+The console menu's **2. Quest Board** entry shows the same rows with each quest's app ID,
+desktop executable, and Steam availability. It supports region and name filters and calls
+the same launch core as the GUI (`d` for desktop, `s` for Steam, `b` to go back). Each
+launch is tracked for the console session; on exit Orbifier stops it and removes its game
+file and Steam manifest, subject to **CLOSE_QUESTS_ON_EXIT** and **AUTO_CLEAN**.
 
 The board is cached in memory for five minutes; **REFRESH** forces a reload. If a refresh
 fails, the previous data stays on screen. Quest and region data:
@@ -116,12 +129,12 @@ fails, the previous data stays on screen. Quest and region data:
 Some quests also check that the game looks installed through Steam. Steam mode writes two
 extra things into your Steam folder:
 
-- `steamapps\appmanifest_<appid>.acf`, a minimal manifest for the chosen app id
-- a copy of the placeholder at `steamapps\common\<installdir>\<exe>`
+- `steamapps\appmanifest_<appid>.acf`, a minimal manifest for the chosen app ID
+- the game file at `steamapps\common\<installdir>\<exe>`
 
 Choose your Steam installation, another Steam library root, or its `steamapps` folder
-using **STEAM PATH / BROWSE**. Enter a game name or a numeric Steam App ID in
-**NAME / APP ID**, then click **SEARCH**. App IDs work without a store search.
+using **STEAM PATH** and **BROWSE**. Enter a game name or a numeric Steam app ID in
+**NAME / APP ID**, then click **SEARCH**. A numeric app ID works without a store search.
 **INSTALL FOLDER** overrides the folder name under `steamapps\common`; leave it blank
 to use the detected name. **OVERRIDE EXE** accepts a relative path, including subfolders.
 The resolved path is shown before files are created. Paths ending outside the selected
@@ -131,27 +144,29 @@ install folder are rejected.
 with `StateFlags "4"`. Uncheck it for the previous staged manifest (`StateFlags "1026"`).
 The CLI offers the same settings. If an executable, manifest, or install folder
 already exists from a previous setup, Orbifier overwrites it cleanly without error.
-You can also use the **DELETE** button (or 'd' option in the CLI) to remove the
-placeholder executable, helper files, manifest, and install folder.
+You can also use the **DELETE** button (or the delete option in the CLI) to remove the
+game file, helper files, manifest, and install folder.
 
 For the EA SPORTS FC 27 instructions:
 
 1. Choose your Steam library or `steamapps` folder.
-2. Search for App ID `4080220`.
+2. Search for app ID `4080220`.
 3. Set **INSTALL FOLDER** to `EA SPORTS FC 27` (or keep the detected value).
-4. Use `fc27.exe` as the executable. It is mapped automatically for this App ID;
+4. Use `fc27.exe` as the executable. It is mapped automatically for this app ID;
    `..\EA SPORTS FC 27\fc27.exe` also resolves to the same destination.
 5. Keep **INSTALLED MANIFEST** checked, then **CREATE & LAUNCH**.
 
 This creates `steamapps\appmanifest_4080220.acf` and
 `steamapps\common\EA SPORTS FC 27\fc27.exe` without duplicating the game folder.
 
-Orbifier does **not** remove the manifest automatically. STOP removes the placeholder exe
-when **AUTO_CLEAN** is on, but the `.acf` file remains until you delete it, and Steam may
-show the game as installed in the meantime. Empty game subfolders may be removed during
-cleanup; the selected output folder and the library's `common` directory are preserved.
-The SETTINGS auto-clean and close-on-exit options do not remove the appmanifest; use the
-Steam DELETE button for that.
+The **STEAM QUEST** screen and the GUI **QUEST BOARD** do **not** remove the manifest
+automatically. STOP removes the game file when **AUTO_CLEAN** is on, but the `.acf` file
+remains until you delete it, and Steam may show the game as installed in the meantime.
+Empty game subfolders may be removed during cleanup; the selected output folder and the
+library's `common` directory are preserved. The SETTINGS auto-clean and close-on-exit
+options do not remove an appmanifest created there; use the **DELETE** button on
+**STEAM QUEST** for that. The console Quest Board is different: its tracked launches
+remove the manifest when session cleanup runs.
 
 ## Settings
 
@@ -159,27 +174,27 @@ Open **SETTINGS** from the home screen to edit the timer, auto-close,
 auto-clean, close-on-exit, output-folder, and update-check defaults. Changes are
 saved to `%APPDATA%\Orbifier\settings.json` (or `~/.orbifier/settings.json`) and
 override `settings.py`; the bundled `settings.py` remains the fallback.
-**RESET** deletes the JSON file and restores the values from `settings.py` (the
-shipped defaults unless you edited that file). External edits to `settings.py`
+**RESET** deletes the JSON file and restores the built-in defaults from `settings.py`
+(the shipped defaults unless you edited that file). External edits to `settings.py`
 are picked up on the next launch when no JSON override exists. The CLI keeps its
 own output-folder and delete prompts; it honors `QUEST_MINUTES`, `AUTO_CLOSE`,
-and `CHECK_UPDATES`, and does not apply `AUTO_CLEAN`, `CLOSE_QUESTS_ON_EXIT`, or
-`OUTPUT_DIR`.
+and `CHECK_UPDATES`, and Quest Board launches also honor `AUTO_CLEAN` and
+`CLOSE_QUESTS_ON_EXIT`. `OUTPUT_DIR` is GUI-only.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `VERSION` | `"1.6.0"` | Version shown in the window and used by the update check. |
+| `VERSION` | `"1.7.0"` | Version shown in the window and used by the update check. |
 | `DEVELOPER` | `"Ry0x7"` | Name shown in the status bar. |
 | `GITHUB_REPO_OWNER` | `"Ry0x7"` | Owner of the repo the exe checks for updates. |
 | `GITHUB_REPO_NAME` | `"orbifier"` | Repo the exe checks for updates. |
-| `FAKE_EXE_DIR` | `"Win64"` | Folder on the Desktop that holds the placeholder copies. |
+| `FAKE_EXE_DIR` | `"Win64"` | Folder on the Desktop that holds the game-file copies. |
 | `SLEEP_SHORT` | `1.0` | Short pause (seconds) in the console menu. |
 | `SLEEP_LONG` | `2.0` | Long pause (seconds) in the console menu. |
 | `MAX_SEARCH_RESULTS` | `50` | Maximum games listed per database search. |
 | `QUEST_MINUTES` | `20` | Default length of the ACTIVE QUESTS countdown per game. |
-| `AUTO_CLOSE` | `True` | Automatically close the fake game process when timer completes. |
-| `AUTO_CLEAN` | `True` | Remove fake exe and owned helper files after any stop (STOP, timer end, external close, or app exit when close-on-exit is on). |
-| `CLOSE_QUESTS_ON_EXIT` | `True` | Stop active fake quests when Orbifier closes. |
+| `AUTO_CLOSE` | `True` | Automatically close the game process when the timer completes. |
+| `AUTO_CLEAN` | `True` | Remove the game file and owned helper files after any stop (STOP, timer end, external close, or app exit when close-on-exit is on). |
+| `CLOSE_QUESTS_ON_EXIT` | `True` | Stop active quests when Orbifier closes. |
 | `OUTPUT_DIR` | `""` | Default GUI output folder; blank uses `Desktop\<FAKE_EXE_DIR>`. |
 | `CHECK_UPDATES` | `True` | Check for updates at startup in the GUI and CLI. |
 
@@ -187,7 +202,7 @@ and `CHECK_UPDATES`, and does not apply `AUTO_CLEAN`, `CLOSE_QUESTS_ON_EXIT`, or
 
 - `build.bat` creates a `.venv`, installs PyInstaller and builds `dist\orbifier.exe`.
 - `orbifier.spec` is the PyInstaller recipe. It must stay one-file: the exe copies itself to
-  make the placeholders.
+  make the game files.
 - Tests: `python -m pytest tests -q`.
 
 ## Project layout
@@ -201,8 +216,10 @@ requirements.txt
 orbifier/
   gui.py                 pixel-art window, screens, ACTIVE QUESTS panel
   quest_board.py         public Discord quest/region dataset, grouping and filtering
+  quest_launch.py        shared Quest Board launch core (desktop + Steam)
+  quest_board_cli.py     console Quest Board list, filters and launch prompts
   quests.py              quest bookkeeping: countdown, status, stop and cleanup
-  faker.py               copies and launches the placeholder exe
+  faker.py               copies and launches the game file
   timer.py               keep-alive window with countdown and tray support
   tray.py                lightweight Windows system tray integration
   discord_db.py          Discord detectable-games list and search
@@ -249,8 +266,8 @@ detection can be fooled. Faking game activity may break Discord's Terms of Servi
 the rules of individual quests, and can get rewards withheld or an account actioned.
 You are responsible for how you use it. The author is not affiliated with Discord, Valve
 or any game publisher, and the software comes with no warranty.
-Steam mode leaves an appmanifest file and a placeholder folder in your Steam library, which
-you must remove yourself.
+The Steam Quest screen and GUI Quest Board leave an appmanifest file and a game-file
+folder in your Steam library, which you must remove yourself.
 
 ## License
 

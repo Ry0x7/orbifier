@@ -38,6 +38,7 @@ class Quest:
     auto_close: bool = True
     cleanup_root: Path | None = None
     cleanup_files: tuple[Path, ...] = ()
+    cleanup_extra: tuple[Path, ...] = ()
 
 
 def _tree_kill(proc) -> None:
@@ -94,11 +95,12 @@ class QuestTracker:
         auto_close: bool = True,
         cleanup_root: Path | None = None,
         cleanup_files: tuple[Path, ...] = (),
+        cleanup_extra: tuple[Path, ...] = (),
     ) -> Quest:
         dur = float(duration_s) if duration_s is not None else self.duration
         quest = Quest(self._next_id, name, proc, exe_path, self._clock(), dur, auto_close,
                       Path(cleanup_root).expanduser().resolve() if cleanup_root else None,
-                      cleanup_files)
+                      cleanup_files, cleanup_extra)
         self._next_id += 1
         self.quests.append(quest)
         return quest
@@ -183,6 +185,17 @@ class QuestTracker:
                     break
         except Exception:
             pass
+
+        # Files registered outside the quest folder (for example a Steam
+        # manifest) are removed unless another live quest still owns one.
+        for extra in quest.cleanup_extra:
+            if any(extra in other.cleanup_extra and other.proc.poll() is None
+                   for other in list(self.quests)):
+                continue
+            try:
+                Path(extra).unlink(missing_ok=True)
+            except Exception:
+                pass
 
     def stop_all(self, clean_files: bool = True) -> None:
         for quest in list(self.quests):

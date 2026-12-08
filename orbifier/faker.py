@@ -757,11 +757,11 @@ class GameFaker:
                     return None
             loading_animation(f"Creating {exe_name.split('/')[-1]}", 0.8)
             self.copy_exe_to(target_path)
-            print_color(f"[OK] Created: {target_path}", Colors.GREEN, bold=True)
+            print_color(f"[OK] Created game file: {target_path}", Colors.GREEN, bold=True)
             return target_path
         except Exception as e:
-            print_color(f"[ERROR] Failed to create executable: {e}", Colors.RED, bold=True)
-            print_color("[!] Check file permissions or disk space", Colors.YELLOW)
+            print_color(f"[ERROR] Could not create the game file: {e}", Colors.RED, bold=True)
+            print_color("[!] Check the folder permissions and free disk space.", Colors.YELLOW)
             return None
 
     def launch_executable(
@@ -770,10 +770,12 @@ class GameFaker:
         duration_s: float | None = None,
         start_time: float | None = None,
         auto_close: bool | None = None,
+        announce: bool = True,
     ) -> "subprocess.Popen | None":
         """Launch the fake game process in background.
 
         Returns the Popen object (truthy) on success, or None on failure.
+        When *announce* is false, the caller reports the launch itself.
         """
         if duration_s is None:
             duration_s = float(config.QUEST_MINUTES) * 60
@@ -837,47 +839,46 @@ class GameFaker:
                 if proc.poll() is not None:
                     code = proc.returncode
                     print_color(
-                        f"[!] Fake game process exited immediately (code {code}).",
+                        f"[!] Game process exited immediately (code {code}).",
                         Colors.YELLOW,
                     )
                     print_color(
-                        "[*] The fake executable could not start. Delete it and try again; "
-                        "if this persists, run the packaged Orbifier.exe.",
+                        "[*] The game file could not start. Delete it and try again; "
+                        "if this keeps happening, run the packaged Orbifier.exe.",
                         Colors.CYAN,
                     )
-                    print_color(f"[*] You can manually run: {exe_path}", Colors.CYAN)
+                    print_color(f"[*] You can start it manually: {exe_path}", Colors.CYAN)
                     return None
                 time.sleep(LAUNCH_POLL_S)
 
-            print_color("[OK] Process launched successfully", Colors.GREEN, bold=True)
-            print_color("[*] Keep the timer window open or in tray while the quest runs.", Colors.CYAN)
-            print_color("[*] Discord should now detect the game (if Discord is running)", Colors.CYAN)
-            print_color("[!] IMPORTANT: Discord MUST be running for the spoofing to work", Colors.YELLOW)
-            print_color("[*] Wait a few seconds for Discord to scan processes", Colors.GRAY)
-            print_color("[*] TIP: You can run this tool multiple times to emulate multiple games!", Colors.MAGENTA)
+            if announce:
+                print_color("[OK] Game process launched.", Colors.GREEN, bold=True)
+                print_color("[*] Keep the timer window open or in the tray while the quest runs.", Colors.CYAN)
+                print_color("[!] Discord must be running for detection to work.", Colors.YELLOW)
+                print_color("[*] Discord should detect the game within a few seconds.", Colors.CYAN)
             return proc
         except Exception as e:
-            print_color(f"[!] Failed to auto-launch: {e}", Colors.YELLOW)
-            print_color(f"[*] You can manually run: {exe_path}", Colors.CYAN)
+            print_color(f"[!] Could not start the game process: {e}", Colors.YELLOW)
+            print_color(f"[*] You can start it manually: {exe_path}", Colors.CYAN)
             return None
 
 
 def manual_mode(faker: GameFaker) -> None:
-    """Manual mode – user types an exact process name to fake."""
-    print_boxed_title("MANUAL MODE", width=50, color=Colors.CYAN)
-    print_color("[*] Enter the exact process name Discord expects", Colors.CYAN)
+    """Launch a game process under a custom executable name."""
+    print_boxed_title("MANUAL EXE", width=50, color=Colors.CYAN)
+    print_color("[*] Enter the exact executable name Discord expects.", Colors.CYAN)
     print_color("[*] Examples:", Colors.GRAY)
     print_color("    • TslGame.exe (PUBG)", Colors.GRAY)
     print_color("    • League of Legends.exe (LoL)", Colors.GRAY)
     print_color("    • Overwatch.exe", Colors.GRAY)
-    print_color("[*] Make sure the name matches exactly (case-sensitive on some systems)", Colors.GRAY)
+    print_color("[*] Copy the name from the game's install folder.", Colors.GRAY)
     print()
 
-    exe_name = input(f"{Colors.BOLD}Executable name{Colors.RESET} (or 'back'): ").strip()
+    exe_name = input(f"{Colors.BOLD}Executable name{Colors.RESET} (b = back): ").strip()
     if not exe_name or exe_name.lower() in ('back', 'b'):
         return
 
-    raw_dir = input("Output folder (blank for Desktop default): ").strip().strip('"')
+    raw_dir = input("Output folder (blank = Desktop default): ").strip().strip('"')
     output_dir = Path(raw_dir).expanduser() if raw_dir else None
     try:
         target = faker.game_path(exe_name, output_dir)
@@ -888,19 +889,19 @@ def manual_mode(faker: GameFaker) -> None:
     print(f"  Executable: {Colors.CYAN}{exe_name}{Colors.RESET}")
     print(f"  Path: {Colors.GRAY}{target}{Colors.RESET}")
     if target.exists():
-        print_color("  [*] Existing executable found (will be overwritten if launched).", Colors.YELLOW)
+        print_color("  [!] An existing game file will be replaced.", Colors.YELLOW)
 
     choice = ask_confirm()
     if choice == 'delete':
         res = faker.delete_fake_game(exe_name, output_dir=output_dir)
         if res.get("executable") and res["executable"][1]:
-            print_color(f"[OK] Deleted executable: {res['executable'][0]}", Colors.GREEN)
+            print_color(f"[OK] Deleted game file: {res['executable'][0]}", Colors.GREEN)
         else:
-            print_color("[*] No existing executable found to delete.", Colors.YELLOW)
+            print_color("[!] No game file found to delete.", Colors.YELLOW)
         time.sleep(config.SLEEP_SHORT)
         return
     elif not choice:
-        print_color("\n[!] Operation cancelled", Colors.YELLOW)
+        print_color("\n[!] Launch cancelled.", Colors.YELLOW)
         time.sleep(config.SLEEP_SHORT)
         return
 
@@ -908,7 +909,5 @@ def manual_mode(faker: GameFaker) -> None:
     if result:
         print()
         faker.launch_executable(result)
-        print_color("\n[OK] Setup complete!", Colors.GREEN, bold=True)
-        print_color("[!] IMPORTANT: Discord MUST be running for the spoofing to work", Colors.YELLOW)
 
     input(f"\n{Colors.GRAY}Press Enter to continue...{Colors.RESET}")

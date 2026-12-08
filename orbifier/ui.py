@@ -75,7 +75,7 @@ def print_banner():
 {Colors.RESET}
     {Colors.GRAY}Developer: {Colors.CYAN}{config.DEVELOPER}{Colors.RESET}
     {Colors.GRAY}Version: {Colors.WHITE}{config.VERSION}{Colors.RESET}
-    {Colors.GRAY}Database: {Colors.GREEN}Discord Official API + GitHub Archive{Colors.RESET}
+    {Colors.GRAY}Database: {Colors.GREEN}Discord API + GitHub backup{Colors.RESET}
     {Colors.BOLD}{Colors.RED}EDUCATIONAL USE ONLY - USE AT YOUR OWN RISK{Colors.RESET}
 """
     print(banner)
@@ -115,11 +115,20 @@ def ask_confirm(prompt="Create and launch?", allow_delete=True) -> bool | str:
 def print_menu():
     """Display main menu."""
     print_boxed_title("MAIN MENU", width=50, color=Colors.CYAN)
-    print(f"  {Colors.BOLD}{Colors.GREEN}1.{Colors.RESET} Search Discord database (Official API)")
-    print(f"  {Colors.BOLD}{Colors.GREEN}2.{Colors.RESET} Manual mode (custom executable)")
-    print(f"  {Colors.BOLD}{Colors.YELLOW}3.{Colors.RESET} Steam Quest Mode  {Colors.YELLOW}[NEW - for Marathon, Toxic Commando…]{Colors.RESET}")
-    print(f"  {Colors.BOLD}{Colors.GREEN}4.{Colors.RESET} Credits & Info")
-    print(f"  {Colors.BOLD}{Colors.RED}5.{Colors.RESET} Exit\n")
+    entries = (
+        ("1.", Colors.GREEN, "Game Database", "Search Discord's game list"),
+        ("2.", Colors.MAGENTA, "Quest Board", "Browse and launch active quests"),
+        ("3.", Colors.GREEN, "Manual EXE", "Launch a custom executable"),
+        ("4.", Colors.MAGENTA, "Steam Quest", "Write a Steam manifest"),
+        ("5.", Colors.YELLOW, "Credits", ""),
+        ("6.", Colors.RED, "Exit", ""),
+    )
+    for number, color, label, description in entries:
+        line = f"  {Colors.BOLD}{color}{number}{Colors.RESET} {label}"
+        if description:
+            line += " " * (17 - len(label)) + f"{Colors.GRAY}{description}{Colors.RESET}"
+        print(line)
+    print()
 
 
 def credits_text(c=Colors, enter_prompt=True) -> str:
@@ -129,64 +138,56 @@ def credits_text(c=Colors, enter_prompt=True) -> str:
     {c.BOLD}Version:{c.RESET}   {c.WHITE}{config.VERSION}{c.RESET}
 
     {c.BOLD}Description:{c.RESET}
-    This tool works as a game process spoofer. It tricks Discord into
-    thinking you're running a game by creating fake processes with the
-    exact names Discord expects.
-    
-    {c.BOLD}IMPORTANT:{c.RESET} {c.RED}Discord MUST be running for this to work!{c.RESET}
-    
-    {c.BOLD}How it works (Game Spoofing):{c.RESET}
-    1. Connects to Discord's official API to get the latest game list
-    2. Finds the exact process name Discord expects for each game
-    3. Copies exe.exe to Desktop/Win64/ and renames it to match
-    4. Launches the fake process in background
-    5. Discord scans running processes and detects the fake process name
-    6. Discord thinks you're playing the game (process name match)
-    7. The fake process must stay running for Discord to keep detecting it
-    
-    {c.BOLD}Steam Quest Mode (NEW):{c.RESET}
-    Some games (Marathon, Toxic Commando…) require Discord to verify
-    that Steam has at least partially downloaded them.
-    Steam Quest Mode bypasses this by:
-    1. Fetching app info automatically from SteamCMD public API
-    2. Generating a fake appmanifest_<appid>.acf in your steamapps/ folder
-    3. Placing the fake exe directly in steamapps/common/<installdir>/
-    Discord then sees a valid Steam manifest + a running process = quest detected.
-    
-    {c.BOLD}Database Sources:{c.RESET}
-    • Primary: Discord Official API
+    Orbifier copies a small game file under the executable name Discord
+    expects and starts it, so Discord detects the game as running.
+
+    {c.BOLD}Before you start:{c.RESET} {c.RED}Discord must be running for detection to work.{c.RESET}
+
+    {c.BOLD}How it works:{c.RESET}
+    1. Loads Discord's detectable game list.
+    2. Finds the executable name Discord expects for the game.
+    3. Copies the game file into OUTPUT FOLDER.
+    4. Starts it and tracks a countdown.
+    5. Discord sees the process name and treats the game as running.
+    6. Keep it running while the quest is active.
+
+    {c.BOLD}Steam Quest:{c.RESET}
+    Some quests also need Steam to see the game as installed.
+    Steam Quest writes two files into your Steam library:
+    1. A minimal appmanifest_<appid>.acf in steamapps/.
+    2. A game file in steamapps/common/<installdir>/.
+    Discord then sees the manifest and the running process.
+
+    {c.BOLD}Game database sources:{c.RESET}
+    • Primary: Discord API
     • Backup:  GitHub Archive by Cynosphere
 
-    {c.BOLD}Quest Board Data:{c.RESET}
+    {c.BOLD}Quest Board data:{c.RESET}
     • Quest and region data: discordquest.com (unofficial public dataset)
-    • Region availability is informational; Discord decides final eligibility
-    • No Discord token is used
-    
-    {c.BOLD}Pro Tips:{c.RESET}
-    • Use Steam Quest Mode for games not detected by modes 1 or 2
-    • Find AppIDs at https://steamdb.info
-    • The fake process must stay running for Discord to detect it
-    
-    {c.BOLD}{c.GREEN}Multi-Game Emulation:{c.RESET}
-    • Run this tool multiple times to emulate multiple games at once
-    • Complete ALL orb quests simultaneously in just {config.QUEST_MINUTES} minutes
-    
+    • Regions are informational only; Discord decides eligibility.
+    • No Discord token is used.
+
+    {c.BOLD}Tips:{c.RESET}
+    • Use Steam Quest when a quest needs Steam to see the game installed.
+    • Find Steam app IDs at https://steamdb.info
+    • Launch as many quests as you need; each appears in ACTIVE QUESTS.
+    • Each launch uses the timer in SETTINGS (default: {config.QUEST_MINUTES:g} minutes).
+
     {c.BOLD}{c.RED}WARNING - EDUCATIONAL USE ONLY - USE AT YOUR OWN RISK{c.RESET}
-    • Users are SOLELY responsible for compliance with Discord ToS
-    • The developers are NOT responsible for any consequences
-    • Use at your own risk
-    
-    {c.BOLD}{c.GREEN}Original Author & Source:{c.RESET}
-    Orbifier is based on and inspired by {c.BOLD}orbshacker{c.RESET} by {c.CYAN}Strykey{c.RESET}.
+    • You are responsible for complying with Discord's Terms of Service.
+    • The author is not responsible for any consequences.
+
+    {c.BOLD}{c.GREEN}Original author and source:{c.RESET}
+    Orbifier is based on and forked from {c.BOLD}orbshacker{c.RESET} by {c.CYAN}Strykey{c.RESET}.
     All core spoofing concepts and original foundations are credited to Strykey:
     {c.CYAN}https://github.com/strykey/orbshacker{c.RESET}
-    
-    {c.GRAY}Extended & Maintained by: {config.DEVELOPER}{c.RESET}
+
+    {c.GRAY}Maintained by: {config.DEVELOPER}{c.RESET}
 
     {c.BOLD}{c.MAGENTA}Support the project:{c.RESET} {c.CYAN}{config.KOFI_URL}{c.RESET}
 """
     if enter_prompt:
-        text += f"    {c.GRAY}Press Enter to return to menu...{c.RESET}\n"
+        text += f"    {c.GRAY}Press Enter to return to the menu...{c.RESET}\n"
     return text
 
 

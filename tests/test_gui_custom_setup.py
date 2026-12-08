@@ -33,7 +33,9 @@ def test_steam_app_id_entry_does_not_need_store_search(app):
 
 
 def test_steam_confirmation_previews_fc27_layout(app, tmp_path, monkeypatch):
-    app.steam_path.insert(0, str(tmp_path / "steamapps"))
+    steamapps = tmp_path / "steamapps"
+    steamapps.mkdir()
+    app.steam_path.insert(0, str(steamapps))
     app.steam_query.delete(0, "end")
     app.steam_query.insert(0, "4080220")
     app.steam_search()
@@ -48,8 +50,26 @@ def test_steam_confirmation_previews_fc27_layout(app, tmp_path, monkeypatch):
     assert len(confirmations) == 1
     text = confirmations[0]
     assert str(tmp_path / "steamapps/common/EA SPORTS FC 27/fc27.exe") in text
-    assert "Manifest mode: installed" in text
-    assert not (tmp_path / "steamapps").exists()
+    assert "Manifest mode: Installed" in text
+    assert not any(steamapps.iterdir())
+
+
+def test_steam_create_refuses_a_missing_library(app, tmp_path, monkeypatch):
+    missing = tmp_path / "missing-steam"
+    app.steam_path.delete(0, "end")
+    app.steam_path.insert(0, str(missing))
+    app.steam_query.delete(0, "end")
+    app.steam_query.insert(0, "4080220")
+    app.steam_search()
+    confirmations = []
+    monkeypatch.setattr(gui.messagebox, "askyesno",
+                        lambda *a, **kw: confirmations.append(a) or True)
+
+    app.steam_create()
+
+    assert confirmations == []
+    assert not missing.exists()
+    assert "Steam library not found" in app.log_text.get("1.0", "end")
 
 
 def test_steam_create_overwrites_existing_manifest_and_exe(app, tmp_path, monkeypatch):
@@ -83,7 +103,7 @@ def test_steam_create_overwrites_existing_manifest_and_exe(app, tmp_path, monkey
     app.steam_create()
     try:
         assert len(confirmations) == 1
-        assert "overwritten" in confirmations[0]
+        assert "replaced" in confirmations[0]
         assert "AppState" in acf.read_text()
         assert exe.exists()
     finally:
@@ -214,6 +234,6 @@ def test_create_and_launch_requires_a_live_process(app, tmp_path, monkeypatch, p
 
     log = app.log_text.get("1.0", "end")
     assert sentinel not in log
-    assert "did not start; no quest was tracked" in log
+    assert "did not start. No quest was tracked." in log
     assert len(app.quests.quests) == before
     assert cleaned

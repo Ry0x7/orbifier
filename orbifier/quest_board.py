@@ -15,10 +15,25 @@ from datetime import datetime, timezone
 from . import config
 from .errors import QuestBoardError
 from .net import fetch_json
+from .steam import steam_app_id_from_link
 
 SUPPORTED_TASKS = frozenset({"PLAY_ON_DESKTOP"})
 REGION_ALL = "ALL"
 REGION_GLOBAL = "GLOBAL"
+
+# Human labels for the raw task keys in the public dataset. Unknown keys fall
+# back to a readable form of the key itself.
+TASK_LABELS = {
+    "PLAY_ON_DESKTOP": "Play on desktop",
+    "PLAY_ON_CONSOLE": "Play on console",
+    "PLAY_ON_PLAYSTATION": "Play on PlayStation",
+    "PLAY_ON_XBOX": "Play on Xbox",
+    "PLAY_ON_MOBILE": "Play on mobile",
+    "WATCH_VIDEO": "Watch a video",
+    "WATCH_VIDEO_ON_MOBILE": "Watch a video on mobile",
+    "PLAY_ACTIVITY": "Play an activity",
+    "ACHIEVEMENT_IN_GAME": "Earn an in-game achievement",
+}
 
 
 @dataclass(frozen=True)
@@ -70,10 +85,11 @@ class QuestInfo:
     expires_at: datetime | None
     availability: RegionAvailability
     age_gate: bool = False
+    steam_app_id: str = ""
 
     @property
     def supported(self) -> bool:
-        """True when Orbifier can progress this quest with a fake process."""
+        """True when Orbifier can progress this quest with a game process."""
         return bool(self.tasks & SUPPORTED_TASKS)
 
     @property
@@ -81,10 +97,24 @@ class QuestInfo:
         return len(self.quest_ids)
 
     def expires_label(self) -> str:
-        """Local end date/time, or NO END for evergreen/unknown entries."""
+        """Local end date/time, or "no end date" when the dataset has none."""
         if self.expires_at is None:
-            return "NO END"
+            return "no end date"
         return self.expires_at.astimezone().strftime("%Y-%m-%d %H:%M")
+
+    def ends_text(self) -> str:
+        """End time phrased for a compact row, or "no end date"."""
+        if self.expires_at is None:
+            return "no end date"
+        return f"ends {self.expires_label()}"
+
+    def task_labels(self) -> str:
+        """Human task names, or "No task listed" when the dataset has none."""
+        labels = [
+            TASK_LABELS.get(task, task.replace("_", " ").capitalize())
+            for task in sorted(self.tasks)
+        ]
+        return ", ".join(labels) if labels else "No task listed"
 
 
 @dataclass(frozen=True)
@@ -127,9 +157,9 @@ def build_quest_board(
     if isinstance(quests_payload, Mapping):
         quests_payload = quests_payload.get("quests")
     if not isinstance(quests_payload, list):
-        raise QuestBoardError("Unexpected quest data format")
+        raise QuestBoardError("The quest dataset has an unexpected format.")
     if not isinstance(regions_payload, Mapping):
-        raise QuestBoardError("Unexpected region data format")
+        raise QuestBoardError("The region dataset has an unexpected format.")
 
     moment = _as_utc(now)
     region_map = _region_entries(regions_payload)
@@ -146,8 +176,8 @@ def build_quest_board(
             continue
         parsed.append(quest)
 
-    if not parsed:
-        raise QuestBoardError("No active quests found in the quest data")
+    if skipped and skipped == len(quests_payload):
+        raise QuestBoardError("The quest dataset contained no usable entries.")
 
     grouped = _group_quests(parsed, known)
     grouped = tuple(sorted(grouped, key=lambda q: (not q.supported, q.name.casefold(), q.app_id)))
@@ -332,6 +362,10 @@ def _parse_quest(
     is_global, available, exclude_based = _region_rule(region_map.get(quest_id), known)
     rule = region_map.get(quest_id)
     age_gate = bool(rule.get("show_age_gate")) if isinstance(rule, Mapping) else False
+    cta = cfg.get("cta_config")
+    steam_app_id = steam_app_id_from_link(application.get("link"))
+    if not steam_app_id and isinstance(cta, Mapping):
+        steam_app_id = steam_app_id_from_link(cta.get("link"))
 
     return QuestInfo(
         quest_ids=(quest_id,),
@@ -344,6 +378,7 @@ def _parse_quest(
         expires_at=_parse_dt(cfg.get("expires_at")),
         availability=RegionAvailability(is_global, available, known, exclude_based),
         age_gate=age_gate,
+        steam_app_id=steam_app_id,
     )
 
 
@@ -398,5 +433,6 @@ def _group_quests(quests: list[QuestInfo], known: frozenset[str]) -> tuple[Quest
                 exclude_based=all(item.availability.exclude_based for item in items),
             ),
             age_gate=any(item.age_gate for item in items),
+            steam_app_id=next((item.steam_app_id for item in items if item.steam_app_id), ""),
         ))
     return tuple(grouped)

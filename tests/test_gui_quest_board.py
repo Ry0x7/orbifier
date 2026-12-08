@@ -1,5 +1,6 @@
 """Tk-level tests for the Quest Board screen (no network or launching)."""
 from datetime import datetime, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -41,7 +42,7 @@ class FakeDB:
 
 
 def make_quest(qid, name, app_id, *, tasks=("PLAY_ON_DESKTOP",),
-               is_global=False, include=(), exclude=()):
+               is_global=False, include=(), exclude=(), steam_app_id=""):
     if is_global:
         availability = RegionAvailability(True, frozenset(), KNOWN)
     elif include:
@@ -60,7 +61,14 @@ def make_quest(qid, name, app_id, *, tasks=("PLAY_ON_DESKTOP",),
         starts_at=None,
         expires_at=datetime(2030, 1, 1, tzinfo=timezone.utc),
         availability=availability,
+        steam_app_id=steam_app_id,
     )
+
+
+class _LiveProc:
+    """Stand-in for a launched fake process that is still running."""
+    def poll(self):
+        return None
 
 
 @pytest.fixture(scope="module")
@@ -99,7 +107,8 @@ def test_quest_board_screen_fits_window(app):
     load_board(
         app,
         QuestBoard(
-            quests=(make_quest("long", long_name, "111", is_global=True),),
+            quests=(make_quest("long", long_name, "111", is_global=True,
+                               steam_app_id="2157830"),),
             regions=tuple(sorted(KNOWN)),
             fetched_at=NOW,
         ),
@@ -121,15 +130,23 @@ def test_home_grid_has_quest_board_button(app):
     assert app.screens["quests"] is not None
 
 
+def test_empty_board_shows_the_calm_empty_state(app):
+    load_board(app, QuestBoard(quests=(), regions=(), fetched_at=NOW))
+    assert app.quest_list.size() == 0
+    assert app.quest_detail_var.get() == (
+        "No active quests right now. Press REFRESH to check again."
+    )
+
+
 def test_populated_board_defaults_to_desktop_only(app, board):
     load_board(app, board)
     assert app.quest_desktop_only.get()
     assert app.quest_list.size() == 3
     labels = [app.quest_list.get(i) for i in range(app.quest_list.size())]
-    assert any("US QUEST" in label for label in labels)
-    assert any("DE QUEST" in label for label in labels)
-    assert any("GLOBAL QUEST" in label for label in labels)
-    assert not any("VIDEO QUEST" in label for label in labels)
+    assert any("US Quest" in label for label in labels)
+    assert any("DE Quest" in label for label in labels)
+    assert any("Global Quest" in label for label in labels)
+    assert not any("Video Quest" in label for label in labels)
     assert "1 hidden" in app.quest_status_var.get()
 
 
@@ -139,29 +156,29 @@ def test_region_filter_changes_visible_rows(app, board):
     app._set_quest_region("US")
     labels = [app.quest_list.get(i) for i in range(app.quest_list.size())]
     assert len(labels) == 2
-    assert any("US QUEST" in label for label in labels)
-    assert any("GLOBAL QUEST" in label for label in labels)
-    assert not any("DE QUEST" in label for label in labels)
+    assert any("US Quest" in label for label in labels)
+    assert any("Global Quest" in label for label in labels)
+    assert not any("DE Quest" in label for label in labels)
 
     app._set_quest_region("DE")
     labels = [app.quest_list.get(i) for i in range(app.quest_list.size())]
     assert len(labels) == 2
-    assert any("DE QUEST" in label for label in labels)
-    assert any("GLOBAL QUEST" in label for label in labels)
-    assert not any("US QUEST" in label for label in labels)
+    assert any("DE Quest" in label for label in labels)
+    assert any("Global Quest" in label for label in labels)
+    assert not any("US Quest" in label for label in labels)
 
     app.quest_desktop_only.set(False)
     app._refresh_quest_list()
     labels = [app.quest_list.get(i) for i in range(app.quest_list.size())]
     assert len(labels) == 3
-    assert any("VIDEO QUEST" in label and "OTHER" in label for label in labels)
+    assert any("Video Quest" in label and "not a desktop quest" in label for label in labels)
 
 
 def test_selection_updates_detail_and_launch_state(app, board):
     load_board(app, board)
     app._set_quest_region("US")
     for index in range(app.quest_list.size()):
-        if "US QUEST" in app.quest_list.get(index):
+        if "US Quest" in app.quest_list.get(index):
             app.quest_list.selection_clear(0, "end")
             app.quest_list.selection_set(index)
             break
@@ -170,6 +187,107 @@ def test_selection_updates_detail_and_launch_state(app, board):
     assert "US Quest" in app.quest_detail_var.get()
     assert "usgame.exe" in app.quest_detail_var.get()
     assert app.quest_launch_btn.enabled
+    assert not app.quest_steam_btn.enabled
+
+
+def test_launch_is_one_click_and_auto_creates_the_database_app(app, monkeypatch):
+    board = QuestBoard(
+        quests=(make_quest("one", "Click Quest", "333", is_global=True),),
+        regions=tuple(sorted(KNOWN)),
+        fetched_at=NOW,
+    )
+    load_board(app, board)
+    app.quest_list.selection_set(0)
+    app._quest_selection_changed()
+
+    launched, confirmations = [], []
+
+    class Result:
+        exe_path = Path("C:/tmp/global.exe")
+
+    monkeypatch.setattr(
+        gui, "launch_quest",
+        lambda *a, **kw: launched.append((a, kw)) or Result(),
+    )
+    monkeypatch.setattr(app, "run_task",
+                        lambda label, fn, done=None, on_error=None: done(fn()))
+    monkeypatch.setattr(gui.messagebox, "askyesno",
+                        lambda *a, **kw: confirmations.append(a) or True)
+
+    app.quest_launch()
+
+    assert confirmations == []
+    assert len(launched) == 1
+    args, kwargs = launched[0]
+    quest, mode = args
+    assert quest.name == "Click Quest"
+    assert mode == "desktop"
+    assert kwargs["db"] is app.db and kwargs["faker"] is app.faker
+    assert kwargs["output_dir"] == Path(app.output_directory.get())
+    assert kwargs["minutes"] == float(gui.config.QUEST_MINUTES)
+    assert kwargs["tracker"] is app.quests
+
+
+def test_steam_launch_is_one_click_from_the_board(app, tmp_path, monkeypatch):
+    board = QuestBoard(
+        quests=(make_quest("steam", "Steam Quest", "999", is_global=True,
+                           steam_app_id="2157830"),),
+        regions=tuple(sorted(KNOWN)),
+        fetched_at=NOW,
+    )
+    load_board(app, board)
+    app.quest_list.selection_set(0)
+    app._quest_selection_changed()
+    assert app.quest_steam_btn.enabled
+    assert not app.quest_launch_btn.enabled
+    assert "Steam: app ID 2157830" in app.quest_detail_var.get()
+
+    steamapps = tmp_path / "steamapps"
+    steamapps.mkdir(parents=True)
+    app.steam_path.delete(0, "end")
+    app.steam_path.insert(0, str(steamapps))
+
+    monkeypatch.setattr(app, "run_task", lambda label, fn, done, *a: done(fn()))
+    monkeypatch.setattr(gui.steam, "fetch_steam_app_info", lambda appid: {
+        "name": "Toxic Commando", "installdir": "Toxic Commando",
+        "executable": "Game.exe", "depot_id": None,
+    })
+    created = []
+
+    def fake_create(faker, path, executable):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"fake")
+        created.append(path)
+        return True
+
+    monkeypatch.setattr(gui.steam, "create_steam_fake_exe", fake_create)
+    monkeypatch.setattr(app.faker, "launch_executable", lambda path, **kw: _LiveProc())
+    confirmations = []
+    monkeypatch.setattr(gui.messagebox, "askyesno",
+                        lambda *a, **kw: confirmations.append(a) or False)
+
+    before = len(app.quests.quests)
+    app.quest_steam_launch()
+    try:
+        assert confirmations == []
+        exe = steamapps / "common/Toxic Commando/Game.exe"
+        assert created == [exe]
+        assert exe.exists()
+        manifest = steamapps / "appmanifest_2157830.acf"
+        assert '"StateFlags"\t\t"4"' in manifest.read_text(encoding="utf-8")
+        assert len(app.quests.quests) == before + 1
+        log = app.log_text.get("1.0", "end")
+        assert "Launched Toxic Commando through Steam" in log
+        assert "Delete the manifest from Steam Quest when you are done." in log
+
+        quest = app.quests.quests[-1]
+        assert quest.cleanup_extra == ()
+        app.quests.stop(quest)
+        assert not exe.exists()
+        assert manifest.exists()
+    finally:
+        for quest in app.quests.quests[before:]:
+            app.quests.remove(quest)
 
 
 def test_unsupported_quest_is_blocked(app, board, monkeypatch):
@@ -179,7 +297,7 @@ def test_unsupported_quest_is_blocked(app, board, monkeypatch):
     app._refresh_quest_list()
 
     for index in range(app.quest_list.size()):
-        if "VIDEO QUEST" in app.quest_list.get(index):
+        if "Video Quest" in app.quest_list.get(index):
             app.quest_list.selection_clear(0, "end")
             app.quest_list.selection_set(index)
             break
@@ -209,7 +327,7 @@ def test_unresolved_app_id_is_blocked(app, monkeypatch):
                         lambda *a, **kw: confirmations.append(a) or False)
     app.quest_launch()
 
-    assert "Not found in Discord's detectable database" in app.quest_detail_var.get()
+    assert "Not in the game database" in app.quest_detail_var.get()
     assert not app.quest_launch_btn.enabled
     assert confirmations == []
 

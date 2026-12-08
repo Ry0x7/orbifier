@@ -137,7 +137,7 @@ def test_reset_deletes_file_and_restores_defaults(app, tmp_path, monkeypatch):
     app.settings_reset()
     assert not path.exists()
     assert config.QUEST_MINUTES == base
-    assert "RESET" in app.settings_status_var.get()
+    assert "Reset" in app.settings_status_var.get()
 
 
 class FakeProc:

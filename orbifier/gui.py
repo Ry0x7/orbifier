@@ -5,8 +5,8 @@ Everything is drawn with stdlib tkinter: no PIL, no bundled fonts.
 Network / file / launch work runs on daemon threads; results come back to
 the Tk main thread through a queue polled with ``root.after``.
 
-The CLI (``--cli``) is untouched; this module only reuses the
-non-interactive building blocks of discord_db / faker / steam / updater.
+The CLI (``--cli``) renders the same Quest Board and launches through the same
+non-interactive blocks in discord_db / faker / steam / quest_launch.
 """
 
 import queue
@@ -27,6 +27,7 @@ from .errors import OrbifierError
 from .discord_db import DiscordGamesDB
 from .faker import GameFaker, is_process_elevated, ELEVATED_WARNING
 from .quest_board import QuestBoard, load_quest_board
+from .quest_launch import launch_quest, register_launched
 from .quests import QuestTracker, format_mmss, RUNNING, DONE, STOPPED
 from .updater import auto_update
 
@@ -273,7 +274,7 @@ class PixelButton(tk.Canvas):
 
 
 class QuestPanel(tk.Frame):
-    """ACTIVE QUESTS list: one row per launched fake process.
+    """ACTIVE QUESTS list: one row per launched game process.
 
     Rows are created/destroyed only when the quest set changes; refresh()
     redraws the row canvases in place so the STOP buttons keep working.
@@ -304,8 +305,11 @@ class QuestPanel(tk.Frame):
 
         self.body = tk.Frame(inner, bg=PANEL_DARK)
         self.body.pack(side="top", fill="both", expand=True, padx=6, pady=(0, 4))
-        self.empty = tk.Label(self.body, text="No active quests - launch a game to start one.",
-                              bg=PANEL_DARK, fg=MUTED, font=app.font_small, anchor="w")
+        self.empty = tk.Label(
+            self.body,
+            text="No active quests yet. Launch one from Game Database or Quest Board.",
+            bg=PANEL_DARK, fg=MUTED, font=app.font_small, anchor="w",
+        )
         self.rows: dict = {}   # qid -> (frame, canvas, button)
         self.refresh()
 
@@ -433,6 +437,7 @@ class OrbifierApp:
 
         self.quest_board_data: QuestBoard | None = None
         self.quest_board_loading = False
+        self.quest_board_error = ""
         self.quest_board_fetched_at = 0.0
         self.quest_board_results: list = []
 
@@ -464,7 +469,11 @@ class OrbifierApp:
         self.log(f"Orbifier v{config.VERSION} ready.", "ok")
         if user_settings.LOAD_ERROR:
             self.log(f"[!] {user_settings.LOAD_ERROR}", "warn")
-        self.log("Educational use only. Use at your own risk. Faking game activity may violate Discord's ToS.", "warn")
+        self.log(
+            "[!] Educational use only. Use at your own risk; faking game activity "
+            "may violate Discord's Terms of Service.",
+            "warn",
+        )
         if is_process_elevated():
             self.log(f"[!] {ELEVATED_WARNING}", "warn")
         self._drain_queue()
@@ -531,7 +540,7 @@ class OrbifierApp:
 
     def _guard_busy(self) -> bool:
         if self.busy_count:
-            self.log("[!] Please wait for the current task to finish", "warn")
+            self.log("[!] Wait for the current task to finish.", "warn")
             return True
         return False
 
@@ -670,7 +679,7 @@ class OrbifierApp:
                             bg=BG, highlightthickness=0, bd=0)
         title_c.pack(side="left", padx=12)
         draw_pixel_text(title_c, 2, 2, title, 4, CYAN, shadow=ORB_BASE_PALETTE["2"])
-        PixelButton(header, "< BACK", lambda: self.show("home"), width=120, height=40,
+        PixelButton(header, "BACK", lambda: self.show("home"), width=120, height=40,
                     color=MAGENTA, scale=2).pack(side="right")
         if active_button:
             PixelButton(header, "ACTIVE", lambda: self.show("active"), width=120, height=40,
@@ -730,7 +739,7 @@ class OrbifierApp:
         grid = tk.Frame(frame, bg=BG)
         grid.pack(side="top", pady=(8, 0))
         buttons = [
-            ("DATABASE QUEST", "database", CYAN),
+            ("GAME DATABASE", "database", CYAN),
             ("QUEST BOARD", "quests", MAGENTA),
             ("MANUAL EXE", "manual", GREEN),
             ("STEAM QUEST", "steam", MAGENTA),
@@ -765,7 +774,7 @@ class OrbifierApp:
         self.settings_minutes = self._entry(row, width=6)
         self.settings_minutes.pack(side="left", padx=8, ipady=3)
         self.settings_autoclose = tk.BooleanVar(value=config.AUTO_CLOSE)
-        tk.Checkbutton(row, text="AUTO-CLOSE WHEN TIMER ENDS",
+        tk.Checkbutton(row, text="AUTO-CLOSE WHEN THE TIMER ENDS",
                        variable=self.settings_autoclose, bg=BG, fg=TEXT,
                        selectcolor=PANEL_DARK, activebackground=BG,
                        activeforeground=TEXT,
@@ -773,7 +782,7 @@ class OrbifierApp:
 
         row = self._row(frame, pady=4)
         self.settings_autoclean = tk.BooleanVar(value=config.AUTO_CLEAN)
-        tk.Checkbutton(row, text="AUTO-CLEAN FILES AFTER STOP",
+        tk.Checkbutton(row, text="AUTO-CLEAN FILES AFTER A STOP",
                        variable=self.settings_autoclean, bg=BG, fg=TEXT,
                        selectcolor=PANEL_DARK, activebackground=BG,
                        activeforeground=TEXT,
@@ -792,25 +801,25 @@ class OrbifierApp:
                        selectcolor=PANEL_DARK, activebackground=BG,
                        activeforeground=TEXT,
                        font=self.font_small).pack(side="left", padx=4)
-        tk.Label(row, text="(APPLIES NEXT LAUNCH)", bg=BG, fg=MUTED,
+        tk.Label(row, text="Takes effect next launch.", bg=BG, fg=MUTED,
                  font=self.font_small).pack(side="left", padx=8)
 
         self.settings_output = tk.StringVar(value=str(config.OUTPUT_DIR or ""))
         self._directory_row(frame, self.settings_output, "DEFAULT OUTPUT FOLDER")
         self._label(self._row(frame, pady=2),
-                    f"BLANK = DESKTOP\\{config.FAKE_EXE_DIR}", fg=MUTED).pack(side="left")
+                    f"Blank uses Desktop\\{config.FAKE_EXE_DIR}.", fg=MUTED).pack(side="left")
 
         actions = self._row(frame, pady=14)
         PixelButton(actions, "SAVE", self.settings_save,
                     width=120, height=38, color=GREEN, scale=2).pack(side="left")
         PixelButton(actions, "RESET", self.settings_reset,
                     width=120, height=38, color=RED, scale=2).pack(side="left", padx=8)
-        self.settings_status_var = tk.StringVar(value="EDIT SETTINGS")
+        self.settings_status_var = tk.StringVar(value="Settings loaded.")
         tk.Label(actions, textvariable=self.settings_status_var, bg=BG, fg=MUTED,
                  font=self.font_small, wraplength=WIN_W - 300, justify="left",
                  anchor="w").pack(side="left", fill="x", expand=True, padx=12)
 
-        tk.Label(frame, text=f"FILE: {user_settings.settings_path()}", bg=BG, fg=MUTED,
+        tk.Label(frame, text=f"Saved file: {user_settings.settings_path()}", bg=BG, fg=MUTED,
                  font=self.font_small, wraplength=WIN_W - 48, justify="left",
                  anchor="w").pack(side="bottom", fill="x", padx=12, pady=(0, 8))
         return frame
@@ -823,7 +832,7 @@ class OrbifierApp:
         self.settings_close_on_exit.set(bool(config.CLOSE_QUESTS_ON_EXIT))
         self.settings_check_updates.set(bool(config.CHECK_UPDATES))
         self.settings_output.set(str(config.OUTPUT_DIR or ""))
-        self.settings_status_var.set("EDIT SETTINGS")
+        self.settings_status_var.set("Settings loaded.")
 
     def settings_save(self) -> None:
         """Validate, persist, then apply the on-screen settings."""
@@ -845,15 +854,15 @@ class OrbifierApp:
             return
         self._apply_settings_to_gui()
         self.settings_output.set(str(config.OUTPUT_DIR or ""))
-        self.settings_status_var.set(f"SAVED TO {path}")
+        self.settings_status_var.set(f"Saved to {path}")
         self.log(f"[OK] Settings saved to {path}", "ok")
         self.log("[*] Update-check changes apply on the next launch.", "info")
 
     def settings_reset(self) -> None:
-        """Delete the saved file and restore the settings.py defaults."""
+        """Delete the saved file and restore the built-in defaults."""
         if not messagebox.askyesno(
             "Orbifier - Reset Settings",
-            "Delete the saved settings file and restore the defaults from settings.py?",
+            "Delete the saved settings file and restore the built-in defaults?",
             parent=self.root,
         ):
             self.log("[!] Reset cancelled.", "warn")
@@ -867,8 +876,8 @@ class OrbifierApp:
             return
         self._on_show_settings()
         self._apply_settings_to_gui()
-        self.settings_status_var.set("RESET TO SETTINGS.PY DEFAULTS")
-        self.log("[OK] Settings reset to settings.py defaults.", "ok")
+        self.settings_status_var.set("Reset to built-in defaults.")
+        self.log("[OK] Settings reset to built-in defaults.", "ok")
 
     def _apply_settings_to_gui(self) -> None:
         """Push the effective config into the shared widgets and tracker."""
@@ -883,10 +892,10 @@ class OrbifierApp:
 
     # ── Database ──────────────────────────────────────────────────────────────
     def _build_database(self) -> tk.Frame:
-        frame = self._screen("DATABASE QUEST")
+        frame = self._screen("GAME DATABASE")
         self._directory_row(frame, self.output_directory, "OUTPUT FOLDER")
         row = self._row(frame)
-        self._label(row, "SEARCH").pack(side="left")
+        self._label(row, "GAME NAME").pack(side="left")
         self.db_query = self._entry(row, width=44)
         self.db_query.pack(side="left", padx=8, ipady=4)
         self.db_query.bind("<Return>", lambda _e: self.db_search())
@@ -896,25 +905,28 @@ class OrbifierApp:
         self.db_list = self._listbox(frame, height=6)
         self.db_list.pack(side="top", fill="both", expand=True, padx=12, pady=4)
 
-        row2 = self._row(frame)
-        self._label(row2, "OVERRIDE EXE").pack(side="left")
-        self.db_override = self._entry(row2, width=16)
-        self.db_override.pack(side="left", padx=4, ipady=4)
-        self._label(row2, "MIN").pack(side="left", padx=(4, 0))
-        self.db_minutes = self._entry(row2, width=3)
+        settings_row = self._row(frame, pady=4)
+        self._label(settings_row, "OVERRIDE EXE").pack(side="left")
+        self.db_override = self._entry(settings_row, width=16)
+        self.db_override.pack(side="left", padx=8, ipady=4)
+        self._label(settings_row, "MIN").pack(side="left", padx=(4, 0))
+        self.db_minutes = self._entry(settings_row, width=3)
         self.db_minutes.insert(0, str(config.QUEST_MINUTES))
         self.db_minutes.pack(side="left", padx=4, ipady=4)
         self.db_autoclose = tk.BooleanVar(value=config.AUTO_CLOSE)
-        tk.Checkbutton(row2, text="AUTO", variable=self.db_autoclose, bg=BG, fg=TEXT,
-                       selectcolor=PANEL_DARK, activebackground=BG, activeforeground=TEXT,
-                       font=self.font_small).pack(side="left", padx=4)
-        PixelButton(row2, "DELETE", self.db_delete, width=90, height=38,
+        tk.Checkbutton(settings_row, text="AUTO-CLOSE", variable=self.db_autoclose,
+                       bg=BG, fg=TEXT, selectcolor=PANEL_DARK,
+                       activebackground=BG, activeforeground=TEXT,
+                       font=self.font_small).pack(side="left", padx=8)
+
+        actions = self._row(frame, pady=(2, 4))
+        self.db_info = tk.StringVar(value="Loading...")
+        tk.Label(actions, textvariable=self.db_info, bg=BG, fg=MUTED,
+                 font=self.font_small, anchor="w").pack(side="left")
+        PixelButton(actions, "DELETE", self.db_delete, width=90, height=38,
                     color=RED, scale=2).pack(side="right", padx=(4, 0))
-        PixelButton(row2, "LAUNCH", self.db_launch, width=110, height=38,
+        PixelButton(actions, "LAUNCH", self.db_launch, width=110, height=38,
                     color=GREEN, scale=2).pack(side="right")
-        self.db_info = tk.StringVar(value="Database not loaded")
-        tk.Label(row2, textvariable=self.db_info, bg=BG, fg=MUTED,
-                 font=self.font_small).pack(side="right", padx=6)
         return frame
 
     def _on_show_database(self):
@@ -930,53 +942,56 @@ class OrbifierApp:
         def done(db):
             self.db = db
             self.db_loading = False
-            self.db_info.set(f"{db.source} ({len(db.games)} games)")
-            self.log("[*] Search by name or abbreviation (PUBG, Fortnite, Valorant...)", "info")
+            self.db_info.set(f"{db.source} · {len(db.games):,} games")
+            self.log("[*] Search by game name or abbreviation.", "info")
             if self.current == "quests":
                 self._quest_selection_changed()
 
         def failed():
             self.db_loading = False
-            self.db_info.set("Load failed - search to retry")
+            self.db_info.set("Load failed. Press SEARCH to retry.")
             if self.current == "quests":
                 self._quest_selection_changed()
 
-        self.run_task("Loading games database", DiscordGamesDB, done, failed)
+        self.run_task("Loading game database", DiscordGamesDB, done, failed)
 
     def db_search(self):
         query = self.db_query.get().strip()
         if self.db is None:
-            self.log("[!] Database not loaded yet", "warn")
+            self.log(
+                "[!] The game database is not loaded yet. Loading it now; "
+                "press SEARCH again when it finishes.",
+                "warn",
+            )
             self.ensure_db_loaded()
             return
         if not query:
-            self.log("[!] Type a game name to search", "warn")
+            self.log("[!] Enter a game name to search.", "warn")
             return
         self.db_results = self.db.search_games(query)
         self.db_list.delete(0, "end")
         if not self.db_results:
-            self.log(f"[ERROR] No games found for '{query}'", "err")
-            self.log("[!] Try a different search term or abbreviation", "warn")
+            self.log(f"[!] No games match \"{query}\". Try a shorter name or an abbreviation.", "warn")
             return
         for game in self.db_results:
-            exe = self.db.get_win32_executable(game) or "(no win32 exe)"
+            exe = self.db.get_win32_executable(game) or "no executable"
             self.db_list.insert("end", f"{game.get('name', 'Unknown')} — {exe}"
-                                       f"   · app id {game.get('id', 'N/A')}")
+                                       f" · app ID {game.get('id', 'N/A')}")
         self.db_list.selection_set(0)
-        self.log(f"[OK] Found {len(self.db_results)} game(s) for '{query}'", "ok")
+        found = f"{len(self.db_results)} {'game' if len(self.db_results) == 1 else 'games'}"
+        self.log(f"[OK] Found {found} for \"{query}\".", "ok")
 
     def db_launch(self):
         if self._guard_busy():
             return
         sel = self.db_list.curselection()
         if self.db is None or not sel:
-            self.log("[!] Search and select a game first", "warn")
+            self.log("[!] Search and select a game first.", "warn")
             return
         game = self.db_results[sel[0]]
         exe_name = self.db_override.get().strip() or self.db.get_win32_executable(game)
         if not exe_name:
-            self.log("[ERROR] No Windows executable found for this game", "err")
-            self.log("[!] Type the exe name in OVERRIDE EXE and launch again", "warn")
+            self.log("[!] No Windows executable for this game. Enter one in OVERRIDE EXE.", "warn")
             return
         try:
             target = self.faker.game_path(exe_name, Path(self.output_directory.get()))
@@ -990,7 +1005,7 @@ class OrbifierApp:
             if len(candidates) > 5:
                 shown += f" (+{len(candidates) - 5} more)"
             exe_hint = (f"\nThis game has {len(candidates)} executables: {shown}\n"
-                        "The first is used; type another in OVERRIDE EXE to change it.\n")
+                        "The first one is used. Type another in OVERRIDE EXE to change it.\n")
         try:
             mins = float(self.db_minutes.get().strip())
             if mins <= 0:
@@ -1000,20 +1015,20 @@ class OrbifierApp:
         auto_close = self.db_autoclose.get()
 
         if not messagebox.askyesno(
-            "Orbifier",
-            f"Game: {game.get('name')}\nDiscord app id: {game.get('id')}\n"
-            "The quest only progresses if this exact app id matches the quest's game.\n\n"
+            "Orbifier - Launch Game",
+            f"Game: {game.get('name')}\nDiscord app ID: {game.get('id')}\n"
+            "The quest only progresses when this app ID matches the game it names.\n\n"
             f"Executable: {exe_name}\nPath: {target}\n"
             f"Timer: {mins:g} minutes  ·  Auto-close: {'Yes' if auto_close else 'No'}\n"
             f"{exe_hint}"
-            "\nUse at your own risk.\nCreate and launch?",
+            "\nCreate and launch?",
             parent=self.root,
         ):
-            self.log("[!] Operation cancelled", "warn")
+            self.log("[!] Launch cancelled.", "warn")
             return
         self._create_and_launch(
             exe_name,
-            "[OK] Setup complete! Discord should detect the game.",
+            "[OK] Game process launched.",
             minutes=mins,
             auto_close=auto_close,
         )
@@ -1023,13 +1038,13 @@ class OrbifierApp:
             return
         sel = self.db_list.curselection()
         if not sel:
-            self.log("[!] Search and select a game first", "warn")
+            self.log("[!] Search and select a game first.", "warn")
             return
         game = self.db_results[sel[0]]
         override = self.db_override.get().strip()
         exe_name = override or self.db.get_win32_executable(game)
         if not exe_name:
-            self.log("[ERROR] No Windows executable found for this game", "err")
+            self.log("[!] No Windows executable. Enter one in OVERRIDE EXE.", "warn")
             return
         output_dir = Path(self.output_directory.get())
         try:
@@ -1039,16 +1054,16 @@ class OrbifierApp:
             return
 
         if not target.exists() and not (target.parent.exists() and target.parent != output_dir):
-            self.log(f"[!] No existing executable found at {target} to delete.", "warn")
+            self.log(f"[!] No game file found at {target}.", "warn")
             return
 
         if not messagebox.askyesno(
-            "Orbifier - Delete Game Setup",
+            "Orbifier - Delete Game File",
             f"Game: {game.get('name')}\nExecutable: {exe_name}\nPath: {target}\n\n"
-            "Proceed with delete?",
+            "Delete the game file and its helper files?",
             parent=self.root,
         ):
-            self.log("[!] Delete cancelled", "warn")
+            self.log("[!] Delete cancelled.", "warn")
             return
 
         def work():
@@ -1059,12 +1074,11 @@ class OrbifierApp:
 
         def done(res):
             if res.get("executable") and res["executable"][1]:
-                self.log(f"[OK] Deleted executable: {res['executable'][0].name}", "ok")
+                self.log(f"[OK] Deleted game file: {res['executable'][0].name}.", "ok")
                 if res.get("folder") and res["folder"][1]:
-                    self.log(f"[OK] Cleaned up folder: {res['folder'][0].name}", "ok")
-                self.log(f"[OK] Deletion complete for {game.get('name')}.", "ok")
+                    self.log(f"[OK] Removed empty folder: {res['folder'][0].name}.", "ok")
             else:
-                self.log("[*] No executable found to delete.", "info")
+                self.log("[*] No game files were deleted.", "info")
 
         self.run_task(f"Deleting {exe_name}", work, done)
 
@@ -1100,13 +1114,17 @@ class OrbifierApp:
 
         PixelButton(row, "REFRESH", self.quest_refresh, width=110, height=32,
                     color=CYAN, scale=2).pack(side="right")
-        self.quest_status_var = tk.StringVar(value="Quest board not loaded")
-        tk.Label(row, textvariable=self.quest_status_var, bg=BG, fg=MUTED,
-                 font=self.font_small).pack(side="right", padx=8)
+        self.quest_status_var = tk.StringVar(value="Loading quests...")
+        self.quest_status_label = tk.Label(
+            frame, textvariable=self.quest_status_var, bg=BG, fg=MUTED,
+            font=self.font_small, anchor="w", justify="left",
+            wraplength=WIN_W - 48,
+        )
+        self.quest_status_label.pack(side="top", fill="x", padx=12)
 
         list_wrap = tk.Frame(frame, bg=BG)
-        list_wrap.pack(side="top", fill="both", expand=True, padx=12, pady=4)
-        self.quest_list = self._listbox(list_wrap, height=6)
+        list_wrap.pack(side="top", fill="both", expand=True, padx=12, pady=(4, 2))
+        self.quest_list = self._listbox(list_wrap, height=4)
         quest_scroll = tk.Scrollbar(
             list_wrap, orient="vertical", command=self.quest_list.yview,
             bg=PANEL_DARK, troughcolor=BG, activebackground=CYAN,
@@ -1121,38 +1139,43 @@ class OrbifierApp:
             lambda e: self.quest_list.yview_scroll(int(-e.delta / 120), "units"),
         )
 
-        self.quest_detail_var = tk.StringVar(value="Open the board to load active quests.")
+        self.quest_detail_var = tk.StringVar(
+            value="Select a quest to see its app ID, reward, and launch options."
+        )
         self.quest_detail_label = tk.Label(
             frame, textvariable=self.quest_detail_var, bg=BG, fg=TEXT,
             font=self.font_small, anchor="w", justify="left",
             wraplength=WIN_W - 48,
         )
-        self.quest_detail_label.pack(side="top", fill="x", padx=12, pady=(2, 4))
+        self.quest_detail_label.pack(side="top", fill="x", padx=12, pady=(2, 2))
         frame.bind("<Configure>", self._resize_quest_detail)
 
-        actions = self._row(frame, pady=2)
+        actions = self._row(frame, pady=6)
         self.quest_launch_btn = PixelButton(
-            actions, "LAUNCH", self.quest_launch, width=130, height=36,
+            actions, "DESKTOP LAUNCH", self.quest_launch, width=190, height=36,
             color=GREEN, scale=2,
         )
-        self.quest_launch_btn.pack(side="right", padx=(4, 0))
+        self.quest_launch_btn.pack(side="right", padx=(6, 0))
         self.quest_launch_btn.set_enabled(False)
+        self.quest_steam_btn = PixelButton(
+            actions, "STEAM LAUNCH", self.quest_steam_launch, width=170, height=36,
+            color=MAGENTA, scale=2,
+        )
+        self.quest_steam_btn.pack(side="right", padx=6)
+        self.quest_steam_btn.set_enabled(False)
         self.quest_find_btn = PixelButton(
-            actions, "FIND GAME", self.quest_find_game, width=140, height=36,
+            actions, "OPEN DATABASE", self.quest_find_game, width=170, height=36,
             color=CYAN, scale=2,
         )
-        self.quest_find_btn.pack(side="right", padx=4)
+        self.quest_find_btn.pack(side="right", padx=6)
         self.quest_find_btn.set_enabled(False)
-        self._label(
-            actions,
-            "DATA: DISCORDQUEST.COM (UNOFFICIAL)",
-            MUTED,
-        ).pack(side="left")
         return frame
 
     def _resize_quest_detail(self, event):
-        """Keep the quest detail text inside the current window width."""
-        self.quest_detail_label.configure(wraplength=max(400, event.width - 48))
+        """Keep the quest detail and status text inside the window width."""
+        wrap = max(400, event.width - 48)
+        self.quest_detail_label.configure(wraplength=wrap)
+        self.quest_status_label.configure(wraplength=wrap)
 
     def _on_show_quests(self):
         self.ensure_db_loaded()
@@ -1172,12 +1195,15 @@ class OrbifierApp:
             return
 
         self.quest_board_loading = True
-        self.quest_status_var.set("Loading quests...")
+        self.quest_board_error = ""
+        self.quest_status_var.set("Loading active quests...")
         self.quest_launch_btn.set_enabled(False)
+        self.quest_steam_btn.set_enabled(False)
         self.quest_find_btn.set_enabled(False)
 
         def done(board):
             self.quest_board_loading = False
+            self.quest_board_error = ""
             self.quest_board_data = board
             self.quest_board_fetched_at = time.monotonic()
             self._rebuild_quest_region_menu(board)
@@ -1185,22 +1211,20 @@ class OrbifierApp:
             skipped = board.skipped
             suffix = ""
             if skipped:
-                suffix = f" - skipped {skipped} malformed entr{'y' if skipped == 1 else 'ies'}"
-            self.log(
-                f"[OK] Loaded {len(board.quests)} active quest(s) "
-                f"from {len(board.regions)} region code(s){suffix}",
-                "ok",
-            )
-            self.log("[*] Region data is informational; Discord decides final eligibility.", "info")
+                suffix = f" ({skipped} malformed {'entry' if skipped == 1 else 'entries'} skipped)"
+            quests = f"{len(board.quests)} active {'quest' if len(board.quests) == 1 else 'quests'}"
+            regions = f"{len(board.regions)} {'region' if len(board.regions) == 1 else 'regions'}"
+            self.log(f"[OK] Loaded {quests} across {regions}{suffix}.", "ok")
+            self.log("[*] Regions are informational only; Discord decides eligibility.", "info")
 
         def failed():
             self.quest_board_loading = False
+            self.quest_board_error = (
+                "Quest data is unavailable. Check your connection, then press REFRESH."
+            )
             if self.quest_board_data is None:
                 self.quest_list.delete(0, "end")
-                self.quest_detail_var.set(
-                    "Quest data unavailable. Check your connection and press REFRESH."
-                )
-            self.quest_status_var.set("Could not load quests - press REFRESH to retry")
+            self.quest_status_var.set("Could not load quests. Press REFRESH to retry.")
             self._quest_selection_changed()
 
         self.run_task("Loading quest board", load_quest_board, done, failed)
@@ -1246,11 +1270,11 @@ class OrbifierApp:
         self._quest_selection_changed()
 
         hidden = len(board.filter(region=region, desktop_only=False)) - len(results)
-        status = f"{len(results)} quest{'s' if len(results) != 1 else ''}"
+        status = f"{len(results)} {'quest' if len(results) == 1 else 'quests'}"
         if desktop_only and hidden:
-            status += f" - {hidden} hidden"
+            status += f" · {hidden} hidden by DESKTOP ONLY"
         try:
-            status += f" - {board.fetched_at.astimezone():%H:%M}"
+            status += f" · updated {board.fetched_at.astimezone():%H:%M}"
         except Exception:
             pass
         self.quest_status_var.set(status)
@@ -1258,19 +1282,31 @@ class OrbifierApp:
     def _quest_selection_changed(self, _event=None):
         quest = self._selected_quest()
         if quest is None:
-            message = (
-                "No quests match this filter."
-                if self.quest_board_data is not None
-                else "Open the board to load active quests."
-            )
+            if self.quest_board_error:
+                message = self.quest_board_error
+            elif self.quest_board_loading:
+                message = "Loading active quests..."
+            elif self.quest_board_data is None:
+                message = "Select a quest to see its app ID, reward, and launch options."
+            elif not self.quest_board_data.quests:
+                message = "No active quests right now. Press REFRESH to check again."
+            elif self.quest_board_results:
+                message = "Select a quest to see its app ID, reward, and launch options."
+            else:
+                message = (
+                    "No quests match these filters. Try another region or turn off "
+                    "DESKTOP ONLY."
+                )
             self.quest_detail_var.set(message)
             self.quest_launch_btn.set_enabled(False)
+            self.quest_steam_btn.set_enabled(False)
             self.quest_find_btn.set_enabled(False)
             return
 
         self.quest_detail_var.set(self._quest_detail_text(quest))
         self.quest_find_btn.set_enabled(True)
         self.quest_launch_btn.set_enabled(self._can_launch_quest(quest))
+        self.quest_steam_btn.set_enabled(self._can_steam_launch(quest))
 
     def _selected_quest(self):
         sel = self.quest_list.curselection()
@@ -1284,47 +1320,58 @@ class OrbifierApp:
         game = self.db.get_game_by_app_id(quest.app_id)
         return bool(game and self.db.get_win32_executable(game))
 
+    @staticmethod
+    def _can_steam_launch(quest) -> bool:
+        """Steam launches only need the app ID from the quest's store link."""
+        return bool(quest and quest.supported and quest.steam_app_id)
+
     def _quest_detail_text(self, quest) -> str:
         if self.db is None:
-            exe_line = "Loading game database..." if self.db_loading else "Game database not loaded"
+            desktop = ("Loading the game database..." if self.db_loading
+                       else "Game database not loaded. Press OPEN DATABASE to retry.")
         else:
             game = self.db.get_game_by_app_id(quest.app_id)
             if game is None:
-                exe_line = "Not found in Discord's detectable database - use FIND GAME"
+                desktop = "Not in the game database. Press OPEN DATABASE to search for it."
             else:
                 exe = self.db.get_win32_executable(game)
                 if exe:
                     candidates = len(self.db._filter_win32_exes(game, skip_patterns=True))
-                    more = f"  (+{candidates - 1} more; Database screen can override)" if candidates > 1 else ""
-                    exe_line = exe + more
+                    more = (f" ({candidates} available; set an override in Game Database)"
+                            if candidates > 1 else "")
+                    desktop = exe + more
                 else:
-                    exe_line = "No Windows executable - try STEAM QUEST or FIND GAME"
+                    desktop = "No Windows executable. Try Steam launch or OPEN DATABASE."
 
-        tasks = ", ".join(sorted(quest.tasks)) or "UNKNOWN"
-        support = "supported" if quest.supported else "not supported by Orbifier"
-        variants = f"  -  {quest.variant_count} regional variants" if quest.variant_count > 1 else ""
-        age = "  -  18+" if quest.age_gate else ""
+        tasks = quest.task_labels()
+        if not quest.supported:
+            tasks += " · Orbifier can only launch desktop quests"
+        if quest.age_gate:
+            tasks += " · 18+"
+        variants = (f" · {quest.variant_count} regional variants"
+                    if quest.variant_count > 1 else "")
+        steam = f"app ID {quest.steam_app_id}" if quest.steam_app_id else "no store link"
         return (
             f"{quest.name}{variants}\n"
-            f"Game: {quest.app_name}  -  app id {quest.app_id}\n"
-            f"Reward: {quest.reward or 'Unknown'}  -  Task: {tasks} ({support}){age}\n"
-            f"Region: {quest.availability.label()}  -  Ends: {quest.expires_label()}\n"
-            f"Executable: {exe_line}\n"
-            "Region data: discordquest.com (unofficial) - Discord decides eligibility."
+            f"Game: {quest.app_name} · app ID {quest.app_id}\n"
+            f"Reward: {quest.reward or 'No reward listed'} · Task: {tasks}\n"
+            f"Region: {quest.availability.label()} · Ends: {quest.expires_label()}\n"
+            f"Desktop: {desktop}\n"
+            f"Steam: {steam}"
         )
 
     @staticmethod
     def _quest_row_text(quest) -> str:
-        name = quest.name.upper()
-        if len(name) > 30:
-            name = name[:29] + "~"
-        app = quest.app_name.upper()
+        name = quest.name
+        if len(name) > 32:
+            name = name[:31] + "~"
+        app = quest.app_name
         if len(app) > 22:
             app = app[:21] + "~"
-        marker = "" if quest.supported else "  -  OTHER"
+        marker = "" if quest.supported else " · not a desktop quest"
         return (
-            f"{name}  -  {app}  -  {quest.availability.label()}"
-            f"  -  ENDS {quest.expires_label()}{marker}"
+            f"{name} · {app} · {quest.availability.label()}"
+            f" · {quest.ends_text()}{marker}"
         )
 
     def quest_launch(self):
@@ -1332,76 +1379,120 @@ class OrbifierApp:
             return
         quest = self._selected_quest()
         if quest is None:
-            self.log("[!] Select a quest first", "warn")
+            self.log("[!] Select a quest first.", "warn")
             return
         if not quest.supported:
-            self.log("[!] Orbifier can only launch PLAY_ON_DESKTOP quests", "warn")
-            self.log("[*] Uncheck DESKTOP ONLY to inspect other quests, but they need Discord itself.", "info")
+            self.log("[!] Orbifier can only launch desktop quests.", "warn")
+            self.log("[*] Turn off DESKTOP ONLY to inspect other quest types.", "info")
             return
         if self.db is None:
-            self.log("[!] Game database is still loading - try again in a moment", "warn")
-            return
-
-        game = self.db.get_game_by_app_id(quest.app_id)
-        if game is None:
-            self.log(f"[ERROR] App id {quest.app_id} is not in Discord's detectable database", "err")
-            self.log("[*] Use FIND GAME to search by name, then use the Database screen.", "info")
-            return
-        exe_name = self.db.get_win32_executable(game)
-        if not exe_name:
-            self.log(f"[ERROR] No Windows executable found for {game.get('name')}", "err")
-            self.log("[*] If this is a Steam quest, use the STEAM QUEST screen.", "warn")
+            self.log("[!] The game database is still loading. Try again in a moment.", "warn")
             return
 
         output_dir = Path(self.output_directory.get())
-        try:
-            target = self.faker.game_path(exe_name, output_dir)
-        except ValueError as e:
-            self.log(str(e), "err")
-            return
-
         minutes = float(config.QUEST_MINUTES)
-        auto_close = bool(config.AUTO_CLOSE)
-        region = quest.availability.label()
-        if not messagebox.askyesno(
-            "Orbifier - Quest Board",
-            f"Quest: {quest.name}\nGame: {game.get('name')}\n"
-            f"Discord app id: {quest.app_id}\nRegion: {region}\n\n"
-            f"Executable: {exe_name}\nPath: {target}\n"
-            f"Timer: {minutes:g} minutes  -  Auto-close: {'Yes' if auto_close else 'No'}\n\n"
-            "Region availability is informational - Discord decides final eligibility.\n"
-            "Orbifier cannot bypass region locks.\n\n"
-            "Use at your own risk.\nCreate and launch?",
-            parent=self.root,
-        ):
-            self.log("[!] Operation cancelled", "warn")
+        self.log(
+            f"[*] Preparing {quest.name} · app ID {quest.app_id} · {minutes:g} min.",
+            "info",
+        )
+
+        def work():
+            return self._board_launch(quest, "desktop", output_dir=output_dir)
+
+        def done(result):
+            self._refresh_quests()
+            self.log(f"[OK] Launched {quest.name}.", "ok")
+            self.log("[!] Discord must be running for detection to work.", "warn")
+            self.log("[*] Keep it running or in the tray until the quest completes.", "info")
+
+        self.run_task(f"Launching {quest.name}", work, done, self._refresh_quests)
+
+    def _board_launch(self, quest, mode: str, *, output_dir=None, steam_path=None,
+                      manifest_mode: str = "installed"):
+        """The GUI's single path into the shared Quest Board launch core."""
+        return launch_quest(
+            quest, mode,
+            db=self.db, faker=self.faker,
+            output_dir=output_dir, steam_path=steam_path,
+            minutes=float(config.QUEST_MINUTES),
+            auto_close=bool(config.AUTO_CLOSE),
+            manifest_mode=manifest_mode, tracker=self.quests,
+        )
+
+    def _steam_path_for_launch(self) -> Path | None:
+        """Steam library for one-click launches: the field, else auto-detection."""
+        entry = getattr(self, "steam_path", None)
+        raw = entry.get().strip() if entry is not None else ""
+        path = Path(raw) if raw else steam.get_steam_path()
+        if path is None:
+            self.log("[!] Steam was not detected. Set STEAM PATH on Steam Quest.", "warn")
+            return None
+        if not steam.is_steam_library(path):
+            self.log(
+                f"[!] Steam library not found: {path}. "
+                "Choose the Steam folder that contains steamapps.",
+                "warn",
+            )
+            return None
+        if entry is not None and not raw:
+            entry.insert(0, str(path))
+        return path
+
+    def quest_steam_launch(self) -> None:
+        """Create the Steam manifest + exe for the selected quest and start it."""
+        if self._guard_busy():
+            return
+        quest = self._selected_quest()
+        if quest is None:
+            self.log("[!] Select a quest first.", "warn")
+            return
+        if not self._can_steam_launch(quest):
+            self.log("[!] This quest has no Steam store link.", "warn")
+            return
+        steam_path = self._steam_path_for_launch()
+        if steam_path is None:
+            self.show("steam")
             return
 
-        self._create_and_launch(
-            exe_name,
-            f"[OK] Quest Board setup complete for {quest.name}!",
-            minutes=minutes,
-            auto_close=auto_close,
-        )
+        appid = int(quest.steam_app_id)
+        manifest_var = getattr(self, "steam_installed", None)
+        manifest_mode = "installed" if manifest_var is None or manifest_var.get() else "legacy"
+        self.log(f"[*] Preparing Steam app ID {appid} for {quest.name}.", "info")
+
+        def work():
+            return self._board_launch(
+                quest, "steam", steam_path=steam_path, manifest_mode=manifest_mode,
+            )
+
+        def done(result):
+            self._refresh_quests()
+            self.log(f"[OK] Launched {result.name} through Steam (app ID {result.steam_app_id}).", "ok")
+            self.log("[!] Discord must be running for detection to work.", "warn")
+            self.log("[*] Delete the manifest from Steam Quest when you are done.", "info")
+
+        self.run_task(f"Preparing Steam app ID {appid}", work, done, self._refresh_quests)
 
     def quest_find_game(self):
         quest = self._selected_quest()
         if quest is None:
-            self.log("[!] Select a quest first", "warn")
+            self.log("[!] Select a quest first.", "warn")
             return
         self.db_query.delete(0, "end")
         self.db_query.insert(0, quest.app_name)
         self.show("database")
-        self.log(f"[*] Find the entry with app id {quest.app_id} for {quest.app_name}.", "info")
+        self.log(
+            f"[*] Opening Game Database for {quest.app_name} (app ID {quest.app_id}).",
+            "info",
+        )
 
     # ── Manual ────────────────────────────────────────────────────────────────
     def _build_manual(self) -> tk.Frame:
         frame = self._screen("MANUAL EXE")
         self._directory_row(frame, self.output_directory, "OUTPUT FOLDER")
         for line, fg in (
-            ("Enter the exact process name Discord expects.", TEXT),
-            ("Examples:  TslGame.exe (PUBG)   League of Legends.exe   Overwatch.exe", MUTED),
-            ("The name must match exactly (case-sensitive on some systems).", MUTED),
+            ("Enter the exact executable name Discord expects.", TEXT),
+            ("Examples: TslGame.exe (PUBG), League of Legends.exe, Overwatch.exe", MUTED),
+            ("Copy the name from the game's install folder.", MUTED),
         ):
             self._label(self._row(frame, pady=2), line, fg=fg).pack(side="left")
         row = self._row(frame, pady=16)
@@ -1431,7 +1522,7 @@ class OrbifierApp:
             return
         exe_name = self.manual_exe.get().strip()
         if not exe_name:
-            self.log("[!] Type an executable name first", "warn")
+            self.log("[!] Enter an executable name first.", "warn")
             return
         try:
             target = self.faker.game_path(exe_name, Path(self.output_directory.get()))
@@ -1447,17 +1538,17 @@ class OrbifierApp:
         auto_close = self.manual_autoclose.get()
 
         if not messagebox.askyesno(
-            "Orbifier",
+            "Orbifier - Launch Game",
             f"Executable: {exe_name}\nPath: {target}\n"
             f"Timer: {mins:g} minutes  ·  Auto-close: {'Yes' if auto_close else 'No'}\n\n"
-            "Use at your own risk.\nCreate and launch?",
+            "Create and launch?",
             parent=self.root,
         ):
-            self.log("[!] Operation cancelled", "warn")
+            self.log("[!] Launch cancelled.", "warn")
             return
         self._create_and_launch(
             exe_name,
-            "[OK] Setup complete!",
+            "[OK] Game process launched.",
             minutes=mins,
             auto_close=auto_close,
         )
@@ -1467,7 +1558,7 @@ class OrbifierApp:
             return
         exe_name = self.manual_exe.get().strip()
         if not exe_name:
-            self.log("[!] Type an executable name first", "warn")
+            self.log("[!] Enter an executable name first.", "warn")
             return
         output_dir = Path(self.output_directory.get())
         try:
@@ -1477,15 +1568,16 @@ class OrbifierApp:
             return
 
         if not target.exists() and not (target.parent.exists() and target.parent != output_dir):
-            self.log(f"[!] No existing executable found at {target} to delete.", "warn")
+            self.log(f"[!] No game file found at {target}.", "warn")
             return
 
         if not messagebox.askyesno(
-            "Orbifier - Delete Game Setup",
-            f"Executable: {exe_name}\nPath: {target}\n\nProceed with delete?",
+            "Orbifier - Delete Game File",
+            f"Executable: {exe_name}\nPath: {target}\n\n"
+            "Delete the game file and its helper files?",
             parent=self.root,
         ):
-            self.log("[!] Delete cancelled", "warn")
+            self.log("[!] Delete cancelled.", "warn")
             return
 
         def work():
@@ -1496,12 +1588,11 @@ class OrbifierApp:
 
         def done(res):
             if res.get("executable") and res["executable"][1]:
-                self.log(f"[OK] Deleted executable: {res['executable'][0].name}", "ok")
+                self.log(f"[OK] Deleted game file: {res['executable'][0].name}.", "ok")
                 if res.get("folder") and res["folder"][1]:
-                    self.log(f"[OK] Cleaned up folder: {res['folder'][0].name}", "ok")
-                self.log(f"[OK] Deletion complete.", "ok")
+                    self.log(f"[OK] Removed empty folder: {res['folder'][0].name}.", "ok")
             else:
-                self.log("[*] No executable found to delete.", "info")
+                self.log("[*] No game files were deleted.", "info")
 
         self.run_task(f"Deleting {exe_name}", work, done)
 
@@ -1527,6 +1618,7 @@ class OrbifierApp:
                 duration_s=duration_s,
                 start_time=start_time,
                 auto_close=auto_close,
+                announce=False,
             )
             return path, proc
 
@@ -1538,13 +1630,13 @@ class OrbifierApp:
                 # launch_executable() already reported the reason. Remove the
                 # copied exe/helpers rather than leaving a dead setup behind.
                 faker.delete_fake_game(exe_name, output_dir=output_dir)
-                self.log(f"[!] {exe_name} did not start; no quest was tracked.", "warn")
+                self.log(f"[!] {exe_name} did not start. No quest was tracked.", "warn")
                 return
             self._track_quest(path, proc, duration_s=duration_s, auto_close=auto_close,
                               cleanup_root=output_dir)
             self.log(done_msg, "ok")
-            self.log("[!] IMPORTANT: Discord MUST be running for the spoofing to work", "warn")
-            self.log("[*] Keep the process running or in tray until quest is complete", "info")
+            self.log("[!] Discord must be running for detection to work.", "warn")
+            self.log("[*] Keep it running or in the tray until the quest completes.", "info")
 
         self.run_task(f"Creating {exe_name}", work, done)
 
@@ -1594,11 +1686,11 @@ class OrbifierApp:
         self._label(details, "INSTALL FOLDER").pack(side="left")
         self.steam_install = self._entry(details, width=26)
         self.steam_install.pack(side="left", padx=4, ipady=3)
-        self._label(details, "blank = detected", fg=MUTED).pack(side="left")
+        self._label(details, "Blank uses the detected folder.", fg=MUTED).pack(side="left")
 
         mode_row = self._row(frame, pady=2)
         self.steam_installed = tk.BooleanVar(value=True)
-        tk.Checkbutton(mode_row, text="INSTALLED MANIFEST (4)  /  unchecked: LEGACY (1026)",
+        tk.Checkbutton(mode_row, text="INSTALLED MANIFEST (RECOMMENDED) · UNCHECK FOR LEGACY",
                        variable=self.steam_installed, bg=BG, fg=TEXT, selectcolor=PANEL_DARK,
                        activebackground=BG, activeforeground=TEXT,
                        font=self.font_small).pack(side="left")
@@ -1624,38 +1716,37 @@ class OrbifierApp:
     def _on_show_steam(self):
         if not self.steam_path.get().strip():
             self.steam_detect()
-        self.log("[*] Steam mode: fake appmanifest + exe for games that verify Steam ownership", "info")
-        self.log("[*] Demos and DLCs are separate entries - pick the right one!", "warn")
+        self.log("[*] Steam Quest writes a manifest and a game file into your Steam library.", "info")
+        self.log("[*] Search for the base game, not a demo or DLC.", "info")
 
     def steam_detect(self):
         def done(path):
-            if path and path.exists():
+            if path and steam.is_steam_library(path):
                 self.steam_path.delete(0, "end")
                 self.steam_path.insert(0, str(path))
-                self.log(f"[OK] Steam found at: {path}", "ok")
+                self.log(f"[OK] Steam library: {path}", "ok")
             else:
-                self.log("[!] Could not locate Steam automatically.", "warn")
-                self.log("[*] Enter the path manually (e.g. C:/Program Files (x86)/Steam)", "info")
+                self.log("[!] Steam was not detected. Enter the path manually.", "warn")
 
         self.run_task("Detecting Steam", steam.get_steam_path, done)
 
     def steam_search(self):
         query = self.steam_query.get().strip()
         if not query:
-            self.log("[!] Type a game name to search", "warn")
+            self.log("[!] Enter a game name or Steam app ID.", "warn")
             return
 
         def done(results):
             self.steam_results = results
             self.steam_list.delete(0, "end")
             if not results:
-                self.log(f"[ERROR] No results found for '{query}'", "err")
-                self.log("[!] Try a different search term", "warn")
+                self.log(f"[!] No Steam results match \"{query}\".", "warn")
                 return
             for game in results:
-                self.steam_list.insert("end", f"{game['name']}  (AppID: {game['id']})")
+                self.steam_list.insert("end", f"{game['name']} · app ID {game['id']}")
             self.steam_list.selection_set(0)
-            self.log(f"[OK] Found {len(results)} result(s)", "ok")
+            found = f"{len(results)} {'result' if len(results) == 1 else 'results'}"
+            self.log(f"[OK] Found {found}.", "ok")
 
         if query.isascii() and query.isdigit() and int(query) > 0:
             done([{"id": int(query), "name": f"App {int(query)}"}])
@@ -1668,24 +1759,30 @@ class OrbifierApp:
         raw_path = self.steam_path.get().strip()
         sel = self.steam_list.curselection()
         if not raw_path:
-            self.log("[!] No Steam path provided.", "err")
+            self.log("[!] Set STEAM PATH first.", "warn")
             return
         if not sel:
-            self.log("[!] Search and select a game first", "warn")
+            self.log("[!] Search and select a game first.", "warn")
             return
         steam_path = Path(raw_path)
+        if not steam.is_steam_library(steam_path):
+            self.log(
+                f"[!] Steam library not found: {steam_path}. Check STEAM PATH.",
+                "warn",
+            )
+            return
         game = self.steam_results[sel[0]]
         appid = int(game["id"])
         override = self.steam_override.get().strip()
         install_override = self.steam_install.get().strip()
-        self.log(f"[OK] Selected: {game['name']} (AppID: {appid})", "ok")
+        self.log(f"[*] Selected {game['name']} (Steam app ID {appid}).", "info")
 
         def got_info(info):
             if not info:
                 # CLI asks for these interactively; GUI falls back to the search
                 # result name and the override field.
-                self.log("[!] Could not fetch app info automatically.", "warn")
-                self.log("[*] Using the store name; set OVERRIDE EXE to the real exe path", "info")
+                self.log("[!] Could not fetch Steam app info.", "warn")
+                self.log("[*] Using the search name. Set OVERRIDE EXE to the real path.", "info")
                 info = {"name": game["name"], "installdir": game["name"],
                         "executable": "Game.exe", "depot_id": None}
                 if appid == 4080220:
@@ -1708,8 +1805,9 @@ class OrbifierApp:
             return
         acf_path = steam.steamapps_path(steam_path) / f"appmanifest_{appid}.acf"
         manifest_mode = "installed" if self.steam_installed.get() else "legacy"
-        warn = "" if steam_path.exists() else "\n\nWARNING: Steam path does not exist!"
-        overwrite_note = "\n\n(Existing manifest or executable will be overwritten)" if (acf_path.exists() or fake_exe_path.exists()) else ""
+        warn = "" if steam.is_steam_library(steam_path) else "\n\nSteam library not found. Check STEAM PATH."
+        overwrite_note = ("\n\nExisting files at these paths will be replaced."
+                          if (acf_path.exists() or fake_exe_path.exists()) else "")
 
         try:
             mins = float(self.steam_minutes.get().strip())
@@ -1721,15 +1819,15 @@ class OrbifierApp:
 
         if not messagebox.askyesno(
             "Orbifier - Steam Quest",
-            f"Name: {info['name']}\nInstall dir: {info['installdir']}\n"
-            f"Executable: {info['executable']}\n\nAppManifest: {acf_path}\n"
-            f"Manifest mode: {manifest_mode}\n"
-            f"Fake exe: {fake_exe_path}\n"
+            f"Name: {info['name']}\nInstall folder: {info['installdir']}\n"
+            f"Executable: {info['executable']}\n\nManifest: {acf_path}\n"
+            f"Manifest mode: {manifest_mode.title()}\n"
+            f"Game file: {fake_exe_path}\n"
             f"Timer: {mins:g} minutes  ·  Auto-close: {'Yes' if auto_close else 'No'}{warn}{overwrite_note}\n\n"
-            "Use at your own risk.\nCreate and launch?",
+            "Create and launch?",
             parent=self.root,
         ):
-            self.log("[!] Operation cancelled.", "warn")
+            self.log("[!] Launch cancelled.", "warn")
             return
         faker = self.faker
         duration_s = max(1.0, float(mins) * 60.0)
@@ -1740,7 +1838,7 @@ class OrbifierApp:
                                              steam_path, depot_id=info.get("depot_id"),
                                              manifest_mode=manifest_mode)
             if not acf:
-                ui.print_color("[ERROR] Failed to create appmanifest. Aborting.", Colors.RED)
+                ui.print_color("[ERROR] Could not create the Steam manifest.", Colors.RED)
                 return False
             if not steam.create_steam_fake_exe(faker, fake_exe_path, info["executable"]):
                 acf.unlink(missing_ok=True)
@@ -1750,6 +1848,7 @@ class OrbifierApp:
                 duration_s=duration_s,
                 start_time=start_time,
                 auto_close=auto_close,
+                announce=False,
             )
 
         def done(proc):
@@ -1758,15 +1857,15 @@ class OrbifierApp:
                 # created setup back so a dead copy does not linger.
                 steam.delete_steam_game(steam_path, appid, info["installdir"],
                                         info["executable"])
-                self.log(f"[!] {info['name']} did not start; setup removed.", "warn")
+                self.log(f"[!] {info['name']} did not start. The Steam files were removed.", "warn")
                 return
             self._track_quest(fake_exe_path, proc, duration_s=duration_s, auto_close=auto_close,
                               cleanup_root=steam.steamapps_path(steam_path) / "common")
-            self.log("[OK] Steam Quest setup complete!", "ok")
-            self.log("[!] Discord MUST be running for detection to work.", "warn")
-            self.log("[*] Keep the process running or in tray until the quest is done.", "info")
+            self.log(f"[OK] Launched {info['name']} through Steam.", "ok")
+            self.log("[!] Discord must be running for detection to work.", "warn")
+            self.log("[*] Keep it running or in the tray until the quest completes.", "info")
 
-        self.run_task("Writing appmanifest + exe", work, done)
+        self.run_task("Preparing Steam files", work, done)
 
     def steam_delete(self):
         if self._guard_busy():
@@ -1774,10 +1873,10 @@ class OrbifierApp:
         raw_path = self.steam_path.get().strip()
         sel = self.steam_list.curselection()
         if not raw_path:
-            self.log("[!] No Steam path provided.", "err")
+            self.log("[!] Set STEAM PATH first.", "warn")
             return
         if not sel:
-            self.log("[!] Search and select a game first", "warn")
+            self.log("[!] Search and select a game first.", "warn")
             return
         steam_path = Path(raw_path)
         game = self.steam_results[sel[0]]
@@ -1809,18 +1908,17 @@ class OrbifierApp:
         folder_exists = install_dir.exists()
 
         if not (acf_exists or exe_exists or folder_exists):
-            self.log(f"[!] No existing setup found for {name} (AppID: {appid}) to delete.", "warn")
+            self.log(f"[!] No Steam files found for {name} (app ID {appid}).", "warn")
             return
 
         msg = (
-            f"Delete existing setup for {name} (AppID: {appid})?\n\n"
+            f"Delete the Steam setup for {name} (app ID {appid})?\n\n"
             f"Manifest: {acf_path} ({'found' if acf_exists else 'not found'})\n"
-            f"Executable: {fake_exe_path} ({'found' if exe_exists else 'not found'})\n"
+            f"Game file: {fake_exe_path} ({'found' if exe_exists else 'not found'})\n"
             f"Folder: {install_dir} ({'found' if folder_exists else 'not found'})\n\n"
-            "This will delete the placeholder files and manifest.\n"
-            "Proceed with delete?"
+            "The manifest and game file will be deleted."
         )
-        if not messagebox.askyesno("Orbifier - Delete Steam Quest Setup", msg, parent=self.root):
+        if not messagebox.askyesno("Orbifier - Delete Steam Files", msg, parent=self.root):
             self.log("[!] Delete cancelled.", "warn")
             return
 
@@ -1834,18 +1932,16 @@ class OrbifierApp:
         def done(res):
             deleted_any = False
             if res.get("manifest") and res["manifest"][1]:
-                self.log(f"[OK] Deleted manifest: {res['manifest'][0].name}", "ok")
+                self.log(f"[OK] Deleted manifest: {res['manifest'][0].name}.", "ok")
                 deleted_any = True
             if res.get("executable") and res["executable"][1]:
-                self.log(f"[OK] Deleted executable: {res['executable'][0].name}", "ok")
+                self.log(f"[OK] Deleted game file: {res['executable'][0].name}.", "ok")
                 deleted_any = True
             if res.get("folder") and res["folder"][1]:
-                self.log(f"[OK] Cleaned up folder: {res['folder'][0].name}", "ok")
+                self.log(f"[OK] Removed empty folder: {res['folder'][0].name}.", "ok")
                 deleted_any = True
-            if deleted_any:
-                self.log(f"[OK] Deletion complete for {name} (AppID: {appid}).", "ok")
-            else:
-                self.log(f"[*] No files were deleted.", "info")
+            if not deleted_any:
+                self.log("[*] No Steam files were deleted.", "info")
 
         self.run_task(f"Deleting {name}", work, done)
 
@@ -1865,22 +1961,14 @@ class OrbifierApp:
         auto_close: bool = True,
         cleanup_root: Path | None = None,
     ) -> None:
-        """Register a launched fake process in the ACTIVE QUESTS panels."""
+        """Register a launched game process in the ACTIVE QUESTS panels."""
         if not proc:
             return
-        parent = Path(exe_path).resolve().parent
-        quest = self.quests.add(
-            Path(exe_path).name,
-            proc,
-            Path(exe_path),
-            duration_s=duration_s,
+        register_launched(
+            self.quests, self.faker, exe_path, proc,
+            duration_s=duration_s if duration_s is not None else self.quests.duration,
             auto_close=auto_close,
             cleanup_root=cleanup_root,
-            # Only this quest's own folder: nested folders belong to other
-            # quests and their helpers must survive this cleanup. Helpers are
-            # found on disk, not just in this session's created set, so a quest
-            # started after a restart still cleans up the shared runtime.
-            cleanup_files=tuple(self.faker.owned_helpers(parent)),
         )
         self._refresh_quests()
 
@@ -1899,9 +1987,9 @@ class OrbifierApp:
             self._stop_quests(auto_done)
             for q in auto_done:
                 if config.AUTO_CLEAN:
-                    self.log(f"[OK] {q.name} quest complete! Auto-closed and cleaned up.", "ok")
+                    self.log(f"[OK] {q.name} finished. Process closed and files removed.", "ok")
                 else:
-                    self.log(f"[OK] {q.name} quest complete! Auto-closed; files kept.", "ok")
+                    self.log(f"[OK] {q.name} finished. Process closed; files kept.", "ok")
 
         if config.AUTO_CLEAN:
             stopped = [q for q in list(self.quests.quests)
@@ -1919,7 +2007,7 @@ class OrbifierApp:
 
     def stop_all_quests(self) -> None:
         if not self.quests.quests:
-            self.log("[!] No active quests to stop", "warn")
+            self.log("[!] No active quests to stop.", "warn")
             return
         self._stop_quests(list(self.quests.quests))
 
@@ -1940,7 +2028,7 @@ class OrbifierApp:
         def worker():
             for quest in quests:
                 tracker.cleanup(quest, clean_files=clean_files)
-                self.post(lambda n=quest.name: self.log(f"[OK] Stopped {n}", "ok"))
+                self.post(lambda n=quest.name: self.log(f"[OK] Stopped {n}.", "ok"))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1965,11 +2053,11 @@ class OrbifierApp:
     # ── Updater ───────────────────────────────────────────────────────────────
     def _start_update_check(self):
         if not getattr(sys, "frozen", False):
-            self.log("[*] Running from source - auto-update skipped", "muted")
+            self.log("[*] Update check skipped: running from source.", "muted")
             return
         self.log("[*] Checking for updates...", "muted")
         self.run_task("Checking for updates", auto_update,
-                      lambda _r: self.log("[UPDATE] Update check finished", "muted"))
+                      lambda _r: self.log("[OK] Update check complete.", "muted"))
 
 
 def run_gui() -> None:

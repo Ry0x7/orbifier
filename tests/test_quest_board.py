@@ -27,17 +27,20 @@ def make_quest(
     expires=FAR,
     tasks=("PLAY_ON_DESKTOP",),
     age_gate=False,
+    link="",
+    cta_link="",
 ):
     return {
         "id": qid,
         "config": {
-            "application": {"id": app_id, "name": app_name},
+            "application": {"id": app_id, "name": app_name, "link": link},
             "messages": {"quest_name": name},
             "rewards_config": {"rewards": [{"messages": {"name": reward}}]},
             "task_config_v2": {"tasks": {task: {"type": task} for task in tasks}},
             "starts_at": starts,
             "expires_at": expires,
             "show_age_gate": age_gate,
+            "cta_config": {"link": cta_link} if cta_link else {},
         },
     }
 
@@ -74,7 +77,20 @@ def test_missing_dates_are_treated_as_active():
         make_quest("no-dates", name="No Dates", starts=None, expires=None),
     ])
     assert [q.name for q in board.quests] == ["No Dates"]
-    assert board.quests[0].expires_label() == "NO END"
+    assert board.quests[0].expires_label() == "no end date"
+
+
+def test_task_and_end_labels_are_human_readable():
+    board = build([
+        make_quest("desktop", name="Desktop",
+                   tasks=("PLAY_ON_DESKTOP", "PLAY_ON_PLAYSTATION")),
+        make_quest("video", name="Video", tasks=("WATCH_VIDEO",), expires=None),
+    ])
+    by_name = {q.name: q for q in board.quests}
+    assert by_name["Desktop"].task_labels() == "Play on desktop, Play on PlayStation"
+    assert by_name["Video"].task_labels() == "Watch a video"
+    assert by_name["Video"].ends_text() == "no end date"
+    assert by_name["Desktop"].ends_text().startswith("ends ")
 
 
 def test_missing_region_entry_is_global():
@@ -172,6 +188,35 @@ def test_group_covering_all_known_regions_becomes_global():
     assert quest.availability.label() == "GLOBAL"
 
 
+def test_steam_app_id_comes_from_the_application_link():
+    board = build([
+        make_quest("steam", name="Steam Game",
+                   link="https://store.steampowered.com/app/2157830/Toxic_Commando/"),
+        make_quest("other", name="Other Game", app_id="124"),
+    ])
+    by_name = {q.name: q for q in board.quests}
+    assert by_name["Steam Game"].steam_app_id == "2157830"
+    assert by_name["Other Game"].steam_app_id == ""
+
+
+def test_steam_app_id_falls_back_to_the_cta_link():
+    board = build([
+        make_quest("1", name="CTA Game",
+                   cta_link="https://store.steampowered.com/app/1283700/SUPERVIVE/"),
+    ])
+    assert board.quests[0].steam_app_id == "1283700"
+
+
+def test_grouped_variants_keep_one_steam_app_id():
+    link = "https://store.steampowered.com/app/2781620/Risk_of_Rain_2/"
+    board = build([
+        make_quest("1", name="Grouped", app_id="999", link=link),
+        make_quest("2", name="Grouped", app_id="999"),
+    ])
+    assert board.quests[0].variant_count == 2
+    assert board.quests[0].steam_app_id == "2781620"
+
+
 def test_desktop_only_filter_and_supported_flag():
     board = build([
         make_quest("desktop", name="Desktop", tasks=("PLAY_ON_DESKTOP",)),
@@ -248,9 +293,15 @@ def test_malformed_entries_are_skipped():
     assert board.skipped == 3
 
 
-def test_empty_payload_raises_quest_board_error():
+def test_empty_payload_builds_an_empty_board():
+    board = build([])
+    assert board.quests == ()
+    assert board.skipped == 0
+
+
+def test_fully_malformed_payload_still_raises_quest_board_error():
     with pytest.raises(QuestBoardError):
-        build([])
+        build([None, {}])
 
 
 def test_load_quest_board_uses_injected_fetcher():
