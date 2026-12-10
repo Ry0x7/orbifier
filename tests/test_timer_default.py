@@ -1,7 +1,7 @@
 """The shipped timer default stays consistent across code and credits."""
 import settings
 
-from orbifier import config, faker, timer
+from orbifier import config, faker, headless_timer, timer
 from orbifier.ui import _NoColors, credits_text
 
 
@@ -15,18 +15,20 @@ class FakePopen:
         return None
 
 
-def test_default_timer_is_twenty_minutes():
-    assert settings.QUEST_MINUTES == 20
-    assert config.QUEST_MINUTES == 20
-    assert timer.DEFAULT_MINS == 20
+def test_default_timer_is_fifteen_minutes():
+    assert settings.QUEST_MINUTES == 15
+    assert config.QUEST_MINUTES == 15
+    assert timer.DEFAULT_MINS == 15
+    assert headless_timer.DEFAULT_MINS == 15
 
 
-def test_credits_mention_twenty_minutes():
-    assert "20 minutes" in credits_text(c=_NoColors, enter_prompt=False)
+def test_credits_mention_fifteen_minutes():
+    assert "15 minutes" in credits_text(c=_NoColors, enter_prompt=False)
 
 
-def test_embedded_timer_defaults_to_twenty():
-    assert "DEFAULT_MINS  = 20" in faker._TIMER_PYW_CODE
+def test_embedded_timer_defaults_to_fifteen():
+    assert "DEFAULT_MINS  = 15" in faker._TIMER_PYW_CODE
+    assert "DEFAULT_MINS = 15" in headless_timer.HEADLESS_TIMER_PYW_CODE
 
 
 def test_launch_uses_configured_timer_default(tmp_path, monkeypatch):
@@ -35,6 +37,10 @@ def test_launch_uses_configured_timer_default(tmp_path, monkeypatch):
     monkeypatch.setattr(faker.subprocess, "Popen", FakePopen)
     monkeypatch.setattr(faker, "loading_animation", lambda *a, **k: None)
     monkeypatch.setattr(faker, "print_color", lambda *a, **k: None)
+
+    default_proc = faker.GameFaker().launch_executable(exe, grace_s=0)
+    assert default_proc.args[default_proc.args.index("--duration") + 1] == "900"
+
     monkeypatch.setattr(config, "QUEST_MINUTES", 25)
-    proc = faker.GameFaker().launch_executable(exe)
+    proc = faker.GameFaker().launch_executable(exe, grace_s=0)
     assert proc.args[proc.args.index("--duration") + 1] == "1500"

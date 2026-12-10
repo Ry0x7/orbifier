@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 
 from . import config
+from .headless_timer import HEADLESS_TIMER_PYW_CODE
 from .ui import (
     Colors, print_color, print_boxed_title,
     loading_animation, ask_confirm,
@@ -37,7 +38,7 @@ ACCENT_COLOR  = "#00e5ff"
 GREEN_COLOR   = "#4ade80"
 MUTED_COLOR   = "#8b90a0"
 DONE_COLOR    = "#ff6b8b"
-DEFAULT_MINS  = 20
+DEFAULT_MINS  = 15
 
 class TimerApp:
     def __init__(self, root, name="", duration_s=DEFAULT_MINS * 60, started=None, auto_close=True):
@@ -260,12 +261,12 @@ def _find_source_exe() -> Path:
     return Path(sys.executable)
 
 
-def _source_runtime_files() -> list[Path]:
+def _source_runtime_files(require_tk: bool = True) -> list[Path]:
     """Runtime files a copied Windows interpreter needs beside it.
 
     A copied pythonw.exe cannot find ``pythonXY.dll`` or the venv config in the
     original install location, so those have to travel with it. Only the
-    interpreter, CRT, and Tcl/Tk pieces the timer actually needs are copied;
+    interpreter, CRT, and (when *require_tk* is true) Tcl/Tk pieces are copied;
     the whole ``DLLs`` folder is not.
     """
     if sys.platform != "win32":
@@ -290,10 +291,11 @@ def _source_runtime_files() -> list[Path]:
     for dll in sorted(base.glob("vcruntime*.dll")):
         add(dll)
 
-    dll_dir = base / "DLLs"
-    for pattern in ("_tkinter.pyd", "tcl[0-9]*t.dll", "tk[0-9]*t.dll", "zlib*.dll"):
-        for dll in sorted(dll_dir.glob(pattern)):
-            add(dll)
+    if require_tk:
+        dll_dir = base / "DLLs"
+        for pattern in ("_tkinter.pyd", "tcl[0-9]*t.dll", "tk[0-9]*t.dll", "zlib*.dll"):
+            for dll in sorted(dll_dir.glob(pattern)):
+                add(dll)
     return found
 
 
@@ -320,18 +322,21 @@ def _source_tcl_dirs() -> tuple[Path | None, Path | None]:
     return newest("tcl"), newest("tk")
 
 
-def _source_runtime_problem() -> str | None:
+def _source_runtime_problem(require_tk: bool = True) -> str | None:
     """Return why source mode cannot build a runnable copy, or None if it can."""
     if sys.platform != "win32":
         return None
 
     base = Path(sys.base_prefix)
-    names = {path.name.lower() for path in _source_runtime_files()}
+    files = _source_runtime_files() if require_tk else _source_runtime_files(require_tk=False)
+    names = {path.name.lower() for path in files}
     if not any(name.startswith("python") and name.endswith(".dll") for name in names):
         return (
             f"Cannot find the Python runtime DLL under {base}. "
             "Reinstall Python, or run the packaged Orbifier.exe instead."
         )
+    if not require_tk:
+        return None
     if "_tkinter.pyd" not in names:
         return (
             f"Cannot find Python's Tk support under {base / 'DLLs'}. "
@@ -355,6 +360,7 @@ RUNTIME_DIR_PREFIX = "_orbifier_runtime_"
 RUNTIME_MARKER = ".orbifier-runtime"
 TCL_HELPER_DIR = "_orbifier_tcl"
 TIMER_SCRIPT = "_orbifier_timer.pyw"
+HEADLESS_TIMER_SCRIPT = "_orbifier_headless.pyw"
 PYVENV_CFG = "pyvenv.cfg"
 
 
@@ -364,17 +370,19 @@ def _source_runtime_dir(parent: Path) -> Path:
     return Path(parent) / f"{RUNTIME_DIR_PREFIX}{version}"
 
 
-def _runtime_dir_ready(runtime_dir: Path) -> bool:
+def _runtime_dir_ready(runtime_dir: Path, require_tk: bool = True) -> bool:
     """True when a runtime folder holds every file a fake needs, complete."""
     runtime_dir = Path(runtime_dir)
     if not (runtime_dir / RUNTIME_MARKER).is_file():
         return False
+    files = _source_runtime_files() if require_tk else _source_runtime_files(require_tk=False)
     try:
-        if any(not (runtime_dir / source.name).is_file()
-               for source in _source_runtime_files()):
+        if any(not (runtime_dir / source.name).is_file() for source in files):
             return False
     except OSError:
         return False
+    if not require_tk:
+        return True
     # A marker alone is not proof: an interrupted copy or an antivirus sweep
     # can leave an empty Tcl/Tk tree behind, which makes every fake fail.
     tcl_dir, tk_dir = _source_tcl_dirs()
@@ -421,7 +429,7 @@ def _source_pyvenv_text() -> str | None:
     return f"home = {sys.base_prefix}\n"
 
 
-def _ensure_source_runtime(parent: Path) -> list[Path]:
+def _ensure_source_runtime(parent: Path, require_tk: bool = True) -> list[Path]:
     """Create or reuse the shared runtime folder inside *parent*.
 
     A second fake in the same folder must not rewrite files that the first
@@ -429,12 +437,17 @@ def _ensure_source_runtime(parent: Path) -> list[Path]:
     with ``WinError 32``. The folder therefore carries a marker written only
     after a complete copy; when it is present nothing is touched. Individual
     files that already match the source by size are reused too, so an
-    interrupted copy can be finished without overwriting a live DLL.
+    interrupted copy or headless-to-GUI upgrade can finish without overwriting
+    a live DLL.
 
     Returns the paths this call created.
     """
     runtime_dir = _source_runtime_dir(parent)
-    if _runtime_dir_ready(runtime_dir):
+    ready = (
+        _runtime_dir_ready(runtime_dir)
+        if require_tk else _runtime_dir_ready(runtime_dir, require_tk=False)
+    )
+    if ready:
         return []
 
     created: list[Path] = []
@@ -442,7 +455,8 @@ def _ensure_source_runtime(parent: Path) -> list[Path]:
         runtime_dir.mkdir(parents=True, exist_ok=True)
         created.append(runtime_dir)
 
-    for source in _source_runtime_files():
+    files = _source_runtime_files() if require_tk else _source_runtime_files(require_tk=False)
+    for source in files:
         destination = runtime_dir / source.name
         if destination.exists():
             try:
@@ -457,26 +471,29 @@ def _ensure_source_runtime(parent: Path) -> list[Path]:
         shutil.copy2(source, destination)
         created.append(destination)
 
-    tcl_dir, tk_dir = _source_tcl_dirs()
-    if tcl_dir is not None and tk_dir is not None:
-        helper_root = runtime_dir / TCL_HELPER_DIR
-        for source_dir in (tcl_dir, tk_dir):
-            destination_dir = helper_root / source_dir.name
-            if destination_dir.is_dir() and any(destination_dir.glob("*.tcl")):
-                continue
-            existed = destination_dir.is_dir()
-            # Fill in a missing or interrupted copy without deleting files a
-            # running fake may have mapped.
-            shutil.copytree(source_dir, destination_dir, dirs_exist_ok=True)
-            if not existed:
-                created.append(destination_dir)
+    if require_tk:
+        tcl_dir, tk_dir = _source_tcl_dirs()
+        if tcl_dir is not None and tk_dir is not None:
+            helper_root = runtime_dir / TCL_HELPER_DIR
+            for source_dir in (tcl_dir, tk_dir):
+                destination_dir = helper_root / source_dir.name
+                if destination_dir.is_dir() and any(destination_dir.glob("*.tcl")):
+                    continue
+                existed = destination_dir.is_dir()
+                # Fill in a missing or interrupted copy without deleting files a
+                # running fake may have mapped.
+                shutil.copytree(source_dir, destination_dir, dirs_exist_ok=True)
+                if not existed:
+                    created.append(destination_dir)
 
     marker = runtime_dir / RUNTIME_MARKER
+    marker_existed = marker.exists()
     marker.write_text(
         f"orbifier runtime {sys.version_info.major}.{sys.version_info.minor}\n",
         encoding="utf-8",
     )
-    created.append(marker)
+    if not marker_existed:
+        created.append(marker)
     return created
 
 
@@ -495,9 +512,12 @@ def _remove_created(paths: list[Path]) -> None:
 def _is_owned_helper(path: Path) -> bool:
     """True when *path* is a helper file this app writes, not a user file."""
     try:
-        if path.name.lower() == TIMER_SCRIPT:
+        name = path.name.lower()
+        if name == TIMER_SCRIPT:
             return path.read_text(encoding="utf-8", errors="replace") == _TIMER_PYW_CODE
-        if path.name.lower() == PYVENV_CFG:
+        if name == HEADLESS_TIMER_SCRIPT:
+            return path.read_text(encoding="utf-8", errors="replace") == HEADLESS_TIMER_PYW_CODE
+        if name == PYVENV_CFG:
             expected = _source_pyvenv_text()
             return (expected is not None
                     and path.read_text(encoding="utf-8", errors="replace") == expected)
@@ -526,7 +546,7 @@ def remove_owned_helpers(parent: Path, tracked: set[Path] | None = None) -> list
     tracked = {Path(path) for path in tracked or ()}
     removed: list[Path] = []
 
-    for name in (TIMER_SCRIPT, PYVENV_CFG):
+    for name in (TIMER_SCRIPT, HEADLESS_TIMER_SCRIPT, PYVENV_CFG):
         candidate = parent / name
         if not candidate.is_file():
             continue
@@ -571,13 +591,13 @@ def remove_owned_helpers(parent: Path, tracked: set[Path] | None = None) -> list
     return removed
 
 
-def _source_launch_env(exe_path: Path | None = None) -> dict[str, str] | None:
+def _source_launch_env(exe_path: Path | None = None, require_tk: bool = True) -> dict[str, str] | None:
     """Environment that points the copied timer at its runtime and Tcl data."""
     if sys.platform != "win32":
         return None
 
     env = os.environ.copy()
-    tcl_dir, tk_dir = _source_tcl_dirs()
+    tcl_dir, tk_dir = _source_tcl_dirs() if require_tk else (None, None)
     if exe_path is not None:
         runtime_dir = _source_runtime_dir(Path(exe_path).parent)
         if runtime_dir.is_dir():
@@ -585,30 +605,35 @@ def _source_launch_env(exe_path: Path | None = None) -> dict[str, str] | None:
             # folder, so the child's loader has to search there.
             env["PATH"] = str(runtime_dir) + os.pathsep + env.get("PATH", "")
             env["PYTHONPATH"] = str(runtime_dir)
-            # Windows Store installs keep Tcl inside WindowsApps, which the
-            # copied process cannot read; the local copy is preferred.
-            local_tcl, local_tk = _local_tcl_dirs(runtime_dir)
-            if local_tcl is not None and local_tk is not None:
-                tcl_dir, tk_dir = local_tcl, local_tk
+            if require_tk:
+                # Windows Store installs keep Tcl inside WindowsApps, which the
+                # copied process cannot read; the local copy is preferred.
+                local_tcl, local_tk = _local_tcl_dirs(runtime_dir)
+                if local_tcl is not None and local_tk is not None:
+                    tcl_dir, tk_dir = local_tcl, local_tk
 
-    if tcl_dir is not None and tk_dir is not None:
+    if require_tk and tcl_dir is not None and tk_dir is not None:
         env["TCL_LIBRARY"] = str(tcl_dir)
         env["TK_LIBRARY"] = str(tk_dir)
     return env
 
 
 LAUNCH_GRACE_S = 1.0
+LAUNCH_GRACE_HEADLESS_S = 0.25
 LAUNCH_POLL_S = 0.05
 
 
 class GameFaker:
-    def __init__(self):
+    def __init__(self, headless: bool = False):
         self._frozen = _is_frozen()
         self._source_exe = _find_source_exe()
         self.desktop_path = Path.home() / "Desktop"
         self.created_helpers: set[Path] = set()
+        self.headless = bool(headless)
 
-    def _write_source_helpers(self, parent: Path, created: list[Path]) -> None:
+    def _write_source_helpers(
+        self, parent: Path, created: list[Path], *, headless: bool = False
+    ) -> None:
         """Write the venv config and timer script the copied exe needs."""
         pyvenv = parent / PYVENV_CFG
         if not pyvenv.exists():
@@ -617,13 +642,15 @@ class GameFaker:
                 pyvenv.write_text(text, encoding="utf-8")
                 created.append(pyvenv)
 
-        timer_script = parent / TIMER_SCRIPT
+        script_name = HEADLESS_TIMER_SCRIPT if headless else TIMER_SCRIPT
+        script_code = HEADLESS_TIMER_PYW_CODE if headless else _TIMER_PYW_CODE
+        timer_script = parent / script_name
         existed = timer_script.exists()
-        timer_script.write_text(_TIMER_PYW_CODE, encoding="utf-8")
+        timer_script.write_text(script_code, encoding="utf-8")
         if not existed:
             created.append(timer_script)
 
-    def copy_exe_to(self, target_path: Path) -> None:
+    def copy_exe_to(self, target_path: Path, *, headless: bool | None = None) -> None:
         """Copy the faker executable and its helpers to *target_path*.
 
         Every fake in one folder shares ``_orbifier_runtime_<version>``, so a
@@ -631,8 +658,13 @@ class GameFaker:
         of overwriting locked DLLs. If anything fails, only the files this call
         created are removed; other fakes in the folder are left intact.
         """
+        use_headless = self.headless if headless is None else bool(headless)
+        require_tk = not use_headless
         if not self._frozen:
-            problem = _source_runtime_problem()
+            problem = (
+                _source_runtime_problem()
+                if require_tk else _source_runtime_problem(require_tk=False)
+            )
             if problem:
                 raise RuntimeError(problem)
 
@@ -644,7 +676,10 @@ class GameFaker:
         try:
             parent.mkdir(parents=True, exist_ok=True)
             if not self._frozen:
-                created.extend(_ensure_source_runtime(parent))
+                created.extend(
+                    _ensure_source_runtime(parent)
+                    if require_tk else _ensure_source_runtime(parent, require_tk=False)
+                )
 
             # Stage the exe beside the target so a failed copy never leaves a
             # truncated game file behind, and a locked running fake is not
@@ -659,7 +694,7 @@ class GameFaker:
             wrote_target = True
 
             if not self._frozen:
-                self._write_source_helpers(parent, created)
+                self._write_source_helpers(parent, created, headless=use_headless)
         except Exception as exc:
             if staging is not None:
                 try:
@@ -691,7 +726,7 @@ class GameFaker:
         """
         parent = Path(parent).resolve()
         helpers = {path for path in self.created_helpers if path.parent == parent}
-        for path in (parent / TIMER_SCRIPT, parent / PYVENV_CFG):
+        for path in (parent / TIMER_SCRIPT, parent / HEADLESS_TIMER_SCRIPT, parent / PYVENV_CFG):
             if path.is_file() and _is_owned_helper(path):
                 helpers.add(path)
         for runtime_dir in parent.glob(f"{RUNTIME_DIR_PREFIX}*"):
@@ -746,17 +781,29 @@ class GameFaker:
             pass
         return results
 
-    def create_fake_game(self, exe_name: str, output_dir: Path | None = None) -> Path | None:
+    def create_fake_game(
+        self,
+        exe_name: str,
+        output_dir: Path | None = None,
+        *,
+        headless: bool | None = None,
+    ) -> Path | None:
         """Create a placeholder in the selected output directory."""
+        use_headless = self.headless if headless is None else bool(headless)
+        require_tk = not use_headless
         try:
             target_path = self.game_path(exe_name, output_dir)
             if not self._frozen:
-                problem = _source_runtime_problem()
+                problem = (
+                    _source_runtime_problem()
+                    if require_tk else _source_runtime_problem(require_tk=False)
+                )
                 if problem:
                     print_color(f"[ERROR] {problem}", Colors.RED, bold=True)
                     return None
-            loading_animation(f"Creating {exe_name.split('/')[-1]}", 0.8)
-            self.copy_exe_to(target_path)
+            if not use_headless:
+                loading_animation(f"Creating {exe_name.split('/')[-1]}", 0.8)
+            self.copy_exe_to(target_path, headless=use_headless)
             print_color(f"[OK] Created game file: {target_path}", Colors.GREEN, bold=True)
             return target_path
         except Exception as e:
@@ -771,36 +818,44 @@ class GameFaker:
         start_time: float | None = None,
         auto_close: bool | None = None,
         announce: bool = True,
+        *,
+        headless: bool | None = None,
+        control_file: Path | None = None,
+        grace_s: float | None = None,
     ) -> "subprocess.Popen | None":
         """Launch the fake game process in background.
 
         Returns the Popen object (truthy) on success, or None on failure.
         When *announce* is false, the caller reports the launch itself.
         """
+        use_headless = self.headless if headless is None else bool(headless)
         if duration_s is None:
             duration_s = float(config.QUEST_MINUTES) * 60
         if auto_close is None:
             auto_close = bool(config.AUTO_CLOSE)
         try:
-            loading_animation("Launching process", 0.8)
+            if not use_headless:
+                loading_animation("Launching process", 0.8)
 
             game_name = exe_path.stem
             start_time = start_time if start_time is not None else time.time()
             close_flag = "1" if auto_close else "0"
-            dur_str = str(int(duration_s))
+            dur = float(duration_s)
+            dur_str = str(int(dur)) if dur.is_integer() else str(dur)
             start_str = str(start_time)
 
             if self._frozen:
                 args = [
                     str(exe_path),
-                    "--timer-mode",
+                    "--headless-timer" if use_headless else "--timer-mode",
                     "--name", game_name,
                     "--duration", dur_str,
                     "--started", start_str,
                     "--auto-close", close_flag,
                 ]
             else:
-                timer_script = exe_path.parent / TIMER_SCRIPT
+                script_name = HEADLESS_TIMER_SCRIPT if use_headless else TIMER_SCRIPT
+                timer_script = exe_path.parent / script_name
                 args = [
                     str(exe_path),
                     str(timer_script),
@@ -809,8 +864,13 @@ class GameFaker:
                     "--started", start_str,
                     "--auto-close", close_flag,
                 ]
+            if control_file is not None:
+                args.extend(["--control-file", str(control_file)])
 
-            env = None if self._frozen else _source_launch_env(exe_path)
+            env = None if self._frozen else (
+                _source_launch_env(exe_path, require_tk=False)
+                if use_headless else _source_launch_env(exe_path)
+            )
             if sys.platform == 'win32':
                 DETACHED_PROCESS = 0x00000008
                 proc = subprocess.Popen(
@@ -834,7 +894,11 @@ class GameFaker:
             # A copied Store interpreter can exit immediately with a loader
             # error (STATUS_DLL_NOT_FOUND). Give it a moment to fail before
             # telling the user the quest started.
-            deadline = time.monotonic() + LAUNCH_GRACE_S
+            wait_grace = (
+                float(grace_s) if grace_s is not None
+                else (LAUNCH_GRACE_HEADLESS_S if use_headless else LAUNCH_GRACE_S)
+            )
+            deadline = time.monotonic() + wait_grace
             while time.monotonic() < deadline:
                 if proc.poll() is not None:
                     code = proc.returncode
@@ -853,9 +917,12 @@ class GameFaker:
 
             if announce:
                 print_color("[OK] Game process launched.", Colors.GREEN, bold=True)
-                print_color("[*] Keep the timer window open or in the tray while the quest runs.", Colors.CYAN)
-                print_color("[!] Discord must be running for detection to work.", Colors.YELLOW)
-                print_color("[*] Discord should detect the game within a few seconds.", Colors.CYAN)
+                if use_headless:
+                    print_color("[!] Discord must be running for detection to work.", Colors.YELLOW)
+                else:
+                    print_color("[*] Keep the timer window open or in the tray while the quest runs.", Colors.CYAN)
+                    print_color("[!] Discord must be running for detection to work.", Colors.YELLOW)
+                    print_color("[*] Discord should detect the game within a few seconds.", Colors.CYAN)
             return proc
         except Exception as e:
             print_color(f"[!] Could not start the game process: {e}", Colors.YELLOW)
