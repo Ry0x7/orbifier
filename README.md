@@ -30,26 +30,28 @@ It is an **educational project** based on Strykey's [orbshacker](https://github.
 | ![Game Database](docs/screenshot-database.png) | ![Steam Quest](docs/screenshot-steam.png) |
 | **Game Database**: search Discord's official game list, choose the output folder, set the timer, and launch or delete the game file. | **Steam Quest**: search the Steam store, choose the install folder and manifest mode, then create and launch the game file. |
 | ![Active quests](docs/screenshot-active.png) | ![Console menu (CLI)](docs/screenshot-cli.png) |
-| **Active quests**: multi-quest tracking with live block progress, countdowns, and STOP / STOP ALL controls. | **Console mode (`--cli`)**: full terminal menu for Game Database, Quest Board, Manual EXE, and Steam Quest without opening the GUI window. |
+| **Active quests**: multi-quest tracking with live block progress, countdowns, and STOP / STOP ALL controls. | **CLI (`orbifier-cli.exe` / `--cli`)**: terminal Quest Board, Game Database, Manual EXE, and Steam Quest without opening the GUI window. |
 
 The **Quest Board** screen is reachable from the **QUEST BOARD** button. It lists active
 quests across regions and can launch a quest's desktop game file or Steam setup directly.
 
 ## Get it
 
-- **Prebuilt:** grab `orbifier.exe` from the [Releases](https://github.com/Ry0x7/orbifier/releases)
+- **Prebuilt:** grab one or both from the [Releases](https://github.com/Ry0x7/orbifier/releases)
   page and run it. Nothing to install. Windows SmartScreen may warn about an unsigned exe.
+  - `orbifier.exe`: the desktop GUI plus the full CLI (`orbifier.exe --cli` or any subcommand).
+  - `orbifier-cli.exe`: a lightweight terminal-only binary (`console=True`, no GUI/Tk payload)
+    that runs natively in PowerShell, cmd, Windows Terminal, or over SSH.
 - **From source:** clone the repo and run `run.bat`. On first run it creates a `.venv` and
-  installs `requirements.txt` (Python 3 required).
-- **Console menu:** `run.bat --cli` (or `orbifier.exe --cli`) opens the text menu instead of
-  the window. Its **2. Quest Board** entry lists active quests, filters by region or name,
-  and launches through the same database and Steam paths as the GUI.
+  installs `requirements.txt` (Python 3 required). `run.bat --cli` opens the CLI.
 
 | Flag | What happens |
 |---|---|
-| *(none)* | Opens the pixel-art window. |
-| `--cli` | Opens the console menu (the exe attaches a console for it). |
-| `--timer-mode` | Internal: runs the silent keep-alive. The renamed copies are started with it; you do not need it yourself. |
+| *(none)* | `orbifier.exe`: opens the pixel-art window. `orbifier-cli.exe`: opens the interactive CLI. |
+| `--cli` | Opens the CLI (the GUI exe attaches a console for it). |
+| `<subcommand>` | Runs a [CLI](#cli-orbifier-cliexe----cli) subcommand (`quests`, `db`, `manual`, `steam`, `active`, `timer`, `stop`, `config`, ...); `-h` / `--help` and `-V` / `--version` also work. |
+| `--headless-timer` | Internal: runs the windowless keep-alive. CLI launches start their game-file copies with it; you do not need it yourself. |
+| `--timer-mode` | Internal: runs the Tk keep-alive window used by GUI launches (`orbifier-cli.exe` maps it to `--headless-timer`). |
 
 ## How a quest run works
 
@@ -114,11 +116,9 @@ and both add the quest to ACTIVE QUESTS. If the app ID or executable is missing,
 and activity quests can be inspected when **DESKTOP ONLY** is off, but cannot be launched
 by Orbifier. Orbifier does not auto-claim quests.
 
-The console menu's **2. Quest Board** entry shows the same rows with each quest's app ID,
-desktop executable, and Steam availability. It supports region and name filters and calls
-the same launch core as the GUI (`d` for desktop, `s` for Steam, `b` to go back). Each
-launch is tracked for the console session; on exit Orbifier stops it and removes its game
-file and Steam manifest, subject to **CLOSE_QUESTS_ON_EXIT** and **AUTO_CLEAN**.
+The CLI Quest Board (`orbifier-cli quests`) shows the same rows with each quest's app ID,
+desktop executable, and Steam availability, with region and name filters, and calls the
+same launch core as the GUI. See [CLI](#cli-orbifier-cliexe----cli).
 
 The board is cached in memory for five minutes; **REFRESH** forces a reload. If a refresh
 fails, the previous data stays on screen. Quest and region data:
@@ -168,30 +168,60 @@ options do not remove an appmanifest created there; use the **DELETE** button on
 **STEAM QUEST** for that. The console Quest Board is different: its tracked launches
 remove the manifest when session cleanup runs.
 
-## Console mode (`--cli`)
+## CLI (`orbifier-cli.exe` / `--cli`)
 
-Prefer a terminal workflow or running over a lightweight shell? Start Orbifier with `--cli`:
+Use the terminal-only `orbifier-cli.exe` (no GUI/Tk, instant startup), or `orbifier.exe --cli`
+/ `run.bat --cli`. Both share the same game database, Quest Board launch core, and Steam
+manifest writer as the GUI.
+
+**Headless keep-alive.** CLI launches do not open the Tk timer popup. The game file runs a
+windowless Win32 keep-alive (no Tk/Tcl, instant startup, minimal RAM) that still parks a
+hidden off-screen visible window, so Discord's `EnumWindows` detection keeps working. The
+GUI keeps its popup timer window.
+
+**Subcommands** (non-interactive; use `orbifier-cli` or `orbifier.exe`):
 
 ```bat
-orbifier.exe --cli
+orbifier-cli quests [--region US] [--search TEXT] [--all-tasks] [--json]
+orbifier-cli quests launch <index|name|appid> [--mode auto|desktop|steam] [-m 15] [--no-auto-close] [--wait]
+
+orbifier-cli db search <query>
+orbifier-cli db launch <query|appid> [-m 15]
+orbifier-cli db delete <query|appid>
+
+orbifier-cli manual <Game.exe> [-m 15] [--wait]
+
+orbifier-cli steam search <query>
+orbifier-cli steam launch <name|appid> [-m 15]
+orbifier-cli steam delete <appid>
+
+orbifier-cli active                      (or: status / ps) running quests, countdown, auto-close state
+orbifier-cli timer <id|name|all> <minutes|+minutes|-minutes> [--on|--off]
+orbifier-cli stop <id|name|all> [--clean|--keep-files]
+
+orbifier-cli config                      show settings
+orbifier-cli config set <key> <value>
+orbifier-cli config reset
 ```
 
-From source:
+`timer` adjusts the self-destruct / auto-close countdown of an already-running quest live:
+`15` sets it to 15 minutes from now, `+5` / `-5` extend or shorten it, and `--on` / `--off`
+toggles auto-close. `active` and `stop` see quests started by earlier `orbifier-cli`
+invocations through a persistent session registry.
 
-```bat
-run.bat --cli
-```
+**Interactive CLI** (`orbifier-cli` or `orbifier --cli` with no subcommand): databases are
+loaded lazily and cached, the Quest Board shows instantly with inline shortcuts, and the menu
+also offers Active Quests with a live Timer manager and persistent Settings.
 
-The console menu uses the same game database, Quest Board launch core, Steam manifest writer, and timer keep-alive window as the GUI:
-
-| Option | What it does |
+| Quest Board shortcut | What it does |
 |---|---|
-| `1. Game Database` | Search Discord's detectable game list, pick an optional output folder, and launch or delete the game file. |
-| `2. Quest Board` | Browse active quests, filter by region, name, or desktop-only, and launch via `[d]` Desktop or `[s]` Steam. |
-| `3. Manual EXE` | Enter any executable name directly, choose an output folder, and launch or delete it. |
-| `4. Steam Quest` | Search Steam by name or numeric app ID, override install folder or executable if needed, choose installed/legacy manifest mode, and create & launch (or delete). |
-| `5. Credits` | View project credits, data sources, and tips. |
-| `6. Exit` | Close the menu and apply session cleanup (`CLOSE_QUESTS_ON_EXIT` and `AUTO_CLEAN`) to tracked Quest Board launches. |
+| `<num>` | Show the quest's details. |
+| `d <num>` / `s <num>` | Launch the quest via desktop or Steam. |
+| `r <REGION>` | Filter by region. |
+| `/<text>` | Filter by name or game. |
+| `a` | Toggle all tasks / desktop only. |
+| `t <mins>` | Set the launch timer in minutes. |
+| `ref` | Refresh the board. |
 
 ## Settings
 
@@ -201,10 +231,10 @@ saved to `%APPDATA%\Orbifier\settings.json` (or `~/.orbifier/settings.json`) and
 override `settings.py`; the bundled `settings.py` remains the fallback.
 **RESET** deletes the JSON file and restores the built-in defaults from `settings.py`
 (the shipped defaults unless you edited that file). External edits to `settings.py`
-are picked up on the next launch when no JSON override exists. The CLI keeps its
-own output-folder and delete prompts; it honors `QUEST_MINUTES`, `AUTO_CLOSE`,
-and `CHECK_UPDATES`, and Quest Board launches also honor `AUTO_CLEAN` and
-`CLOSE_QUESTS_ON_EXIT`. `OUTPUT_DIR` is GUI-only.
+are picked up on the next launch when no JSON override exists. Both the GUI and
+CLI honor `QUEST_MINUTES`, `AUTO_CLOSE`, `AUTO_CLEAN`, `CLOSE_QUESTS_ON_EXIT`,
+`OUTPUT_DIR`, and `CHECK_UPDATES`. Change settings from the CLI with
+`orbifier-cli config set <key> <value>` (or from the interactive CLI's Settings menu).
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -216,27 +246,31 @@ and `CHECK_UPDATES`, and Quest Board launches also honor `AUTO_CLEAN` and
 | `SLEEP_SHORT` | `1.0` | Short pause (seconds) in the console menu. |
 | `SLEEP_LONG` | `2.0` | Long pause (seconds) in the console menu. |
 | `MAX_SEARCH_RESULTS` | `50` | Maximum games listed per database search. |
-| `QUEST_MINUTES` | `20` | Default length of the ACTIVE QUESTS countdown per game. |
+| `QUEST_MINUTES` | `15` | Default length of the ACTIVE QUESTS countdown per game. Quest Board quests use the quest's target play duration when available and fall back to this. |
 | `AUTO_CLOSE` | `True` | Automatically close the game process when the timer completes. |
 | `AUTO_CLEAN` | `True` | Remove the game file and owned helper files after any stop (STOP, timer end, external close, or app exit when close-on-exit is on). |
 | `CLOSE_QUESTS_ON_EXIT` | `True` | Stop active quests when Orbifier closes. |
-| `OUTPUT_DIR` | `""` | Default GUI output folder; blank uses `Desktop\<FAKE_EXE_DIR>`. |
+| `OUTPUT_DIR` | `""` | Default output folder for GUI and CLI; blank uses `Desktop\<FAKE_EXE_DIR>`. |
 | `CHECK_UPDATES` | `True` | Check for updates at startup in the GUI and CLI. |
 
 ## Build it yourself
 
-- `build.bat` creates a `.venv`, installs PyInstaller and builds `dist\orbifier.exe`.
-- `orbifier.spec` is the PyInstaller recipe. It must stay one-file: the exe copies itself to
+- `build.bat` creates a `.venv`, installs PyInstaller and builds `dist\orbifier.exe` and
+  `dist\orbifier-cli.exe`. `build.bat gui` or `build.bat cli` builds just one.
+- `orbifier.spec` (GUI + CLI) and `orbifier-cli.spec` (terminal only, excludes Tk and the GUI
+  modules) are the PyInstaller recipes. Both must stay one-file: the exe copies itself to
   make the game files.
 - Tests: `python -m pytest tests -q`.
 
 ## Project layout
 
 ```
-orbifier.py              entry point (GUI, --cli, --timer-mode)
+orbifier.py              entry point (GUI, --cli, --timer-mode, --headless-timer)
+orbifier_cli.py          entry point of orbifier-cli.exe (terminal only, no Tk)
 settings.py              user settings
-orbifier.spec            PyInstaller spec
-build.bat / run.bat      build the exe / run from source
+orbifier.spec            PyInstaller spec (GUI + CLI)
+orbifier-cli.spec        PyInstaller spec (terminal-only CLI)
+build.bat / run.bat      build the exes / run from source
 requirements.txt
 orbifier/
   gui.py                 pixel-art window, screens, ACTIVE QUESTS panel
@@ -249,7 +283,11 @@ orbifier/
   tray.py                lightweight Windows system tray integration
   discord_db.py          Discord detectable-games list and search
   steam.py               Steam path, store search, appmanifest writer
-  main.py                console menu
+  cli.py                 CLI subcommands and interactive menu
+  headless_timer.py      windowless Win32 keep-alive for CLI launches
+  session_store.py       persistent registry of CLI-launched quests (active, timer, stop)
+  cache.py               atomic JSON disk cache for the databases
+  main.py                legacy console menu
   ui.py                  console colours, banner, credits text
   config.py              defaults merged with settings.py and user settings
   user_settings.py       %APPDATA% settings overrides and validation
@@ -258,7 +296,7 @@ orbifier/
   __init__.py, __main__.py
 docs/                    banner, icon, screenshots
 tests/                   pytest suite
-.github/workflows/release.yml   builds and publishes the exe on a version tag
+.github/workflows/release.yml   builds and publishes both exes on a version tag
 CONTRIBUTING.md, LICENSE
 ```
 
