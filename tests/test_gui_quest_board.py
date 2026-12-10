@@ -42,7 +42,8 @@ class FakeDB:
 
 
 def make_quest(qid, name, app_id, *, tasks=("PLAY_ON_DESKTOP",),
-               is_global=False, include=(), exclude=(), steam_app_id=""):
+               is_global=False, include=(), exclude=(), steam_app_id="",
+               target_seconds=None):
     if is_global:
         availability = RegionAvailability(True, frozenset(), KNOWN)
     elif include:
@@ -62,6 +63,7 @@ def make_quest(qid, name, app_id, *, tasks=("PLAY_ON_DESKTOP",),
         expires_at=datetime(2030, 1, 1, tzinfo=timezone.utc),
         availability=availability,
         steam_app_id=steam_app_id,
+        target_seconds=target_seconds,
     )
 
 
@@ -224,8 +226,50 @@ def test_launch_is_one_click_and_auto_creates_the_database_app(app, monkeypatch)
     assert mode == "desktop"
     assert kwargs["db"] is app.db and kwargs["faker"] is app.faker
     assert kwargs["output_dir"] == Path(app.output_directory.get())
-    assert kwargs["minutes"] == float(gui.config.QUEST_MINUTES)
+    assert kwargs["minutes"] is None
     assert kwargs["tracker"] is app.quests
+
+
+def test_gui_quest_launch_uses_quest_target_duration(app, tmp_path, monkeypatch):
+    board = QuestBoard(
+        quests=(make_quest("timed", "Timed Quest", "333", is_global=True, target_seconds=1800),),
+        regions=tuple(sorted(KNOWN)),
+        fetched_at=NOW,
+    )
+    load_board(app, board)
+    app.quest_list.selection_set(0)
+    app._quest_selection_changed()
+
+    monkeypatch.setattr(app, "run_task", lambda label, fn, done, *a: done(fn()))
+    out_dir = tmp_path / "Win64"
+    app.output_directory.set(str(out_dir))
+    exe = out_dir / "global.exe"
+
+    def fake_create(exe_name, output_dir=None):
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        exe.write_bytes(b"fake")
+        return exe
+
+    launched_durations = []
+    monkeypatch.setattr(app.faker, "game_path", lambda name, d=None: exe)
+    monkeypatch.setattr(app.faker, "create_fake_game", fake_create)
+    monkeypatch.setattr(
+        app.faker,
+        "launch_executable",
+        lambda path, **kw: (launched_durations.append(kw.get("duration_s")), _LiveProc())[1],
+    )
+
+    before = len(app.quests.quests)
+    app.quest_launch()
+    try:
+        assert launched_durations == [1800.0]
+        assert len(app.quests.quests) == before + 1
+        assert app.quests.quests[-1].duration == pytest.approx(1800.0)
+        log = app.log_text.get("1.0", "end")
+        assert "Timed Quest" in log and "30 min" in log
+    finally:
+        for quest in app.quests.quests[before:]:
+            app.quests.remove(quest)
 
 
 def test_steam_launch_is_one_click_from_the_board(app, tmp_path, monkeypatch):

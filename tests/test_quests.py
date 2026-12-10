@@ -1,6 +1,9 @@
 """Tests for quests.py – QuestTracker logic with a fake clock and fake processes."""
+import json
 import sys
 from pathlib import Path
+
+import pytest
 
 from orbifier.quests import (
     QuestTracker, format_mmss, RUNNING, DONE, STOPPED,
@@ -303,3 +306,66 @@ class TestQuestTracker:
         tracker.stop_all(clean_files=False)
         assert tracker.quests == []
         assert all(exe.exists() for exe in exes)
+
+    def test_set_remaining_extend_and_auto_close_sync_control_file(self, tmp_path):
+        tracker, clock = make_tracker(900)
+        cf = tmp_path / "quest.json"
+        q = tracker.add(
+            "Game.exe", FakeProc(), control_file=cf, wall_started=5000.0, auto_close=True,
+        )
+        assert q.control_file == cf
+        assert q.wall_started == 5000.0
+
+        # After 200s elapsed, set remaining to exact 10m (600s) and turn auto_close off
+        clock.now += 200
+        tracker.set_remaining(q, 10, auto_close=False)
+        assert tracker.remaining(q) == 600.0
+        assert q.duration == 800.0
+        assert q.auto_close is False
+        assert json.loads(cf.read_text(encoding="utf-8")) == {
+            "duration_s": 800.0, "started": 5000.0, "auto_close": False, "stop": False,
+        }
+
+        # Extend by +5m -> remaining 900s
+        tracker.extend(q, 5)
+        assert tracker.remaining(q) == 900.0
+        assert json.loads(cf.read_text(encoding="utf-8"))["duration_s"] == 1100.0
+
+        # Toggle auto_close back on
+        tracker.set_auto_close(q, True)
+        assert q.auto_close is True
+        assert json.loads(cf.read_text(encoding="utf-8"))["auto_close"] is True
+
+        # Negative extend clamps remaining to 0.0 -> status becomes DONE
+        tracker.extend(q, -20)
+        assert tracker.remaining(q) == 0.0
+        assert tracker.status(q) == DONE
+        assert json.loads(cf.read_text(encoding="utf-8"))["duration_s"] == 200.0
+
+        with pytest.raises(ValueError):
+            tracker.set_remaining(q, 0)
+        with pytest.raises(ValueError):
+            tracker.set_remaining(q, -5)
+
+    def test_cleanup_writes_stop_before_stopper_and_unlinks_control_file(self, tmp_path):
+        clock = FakeClock()
+        cf = tmp_path / "quest.json"
+        exe = tmp_path / "game.exe"
+        exe.write_bytes(b"x")
+        seen_before_stop = []
+
+        def fake_stopper(proc):
+            seen_before_stop.append(json.loads(cf.read_text(encoding="utf-8")))
+            proc.terminate()
+
+        tracker = QuestTracker(600, clock=clock, stopper=fake_stopper)
+        q = tracker.add(
+            "game.exe", FakeProc(), exe, control_file=cf, wall_started=2000.0,
+        )
+        # Even with clean_files=False, internal control_file is signaled and deleted
+        tracker.stop(q, clean_files=False)
+        assert seen_before_stop == [{
+            "duration_s": 600.0, "started": 2000.0, "auto_close": True, "stop": True,
+        }]
+        assert not cf.exists()
+        assert exe.exists()

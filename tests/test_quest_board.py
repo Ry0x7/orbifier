@@ -320,3 +320,101 @@ def test_load_quest_board_uses_injected_fetcher():
         config.DISCORD_QUEST_API_URL,
         config.DISCORD_QUEST_REGIONS_URL,
     ]
+
+
+def test_task_target_seconds_parsed_from_dict_and_list_configs():
+    q_dict = make_quest("1", name="Dict Quest", app_id="1")
+    q_dict["config"]["task_config_v2"] = {
+        "tasks": {
+            "WATCH_VIDEO": {"type": "WATCH_VIDEO", "target": 60},
+            "PLAY_ON_DESKTOP": {"type": "PLAY_ON_DESKTOP", "target": 900},
+        }
+    }
+    q_list = make_quest("2", name="List Quest", app_id="2")
+    q_list["config"].pop("task_config_v2")
+    q_list["config"]["task_config"] = {
+        "tasks": [
+            {"type": "PLAY_ON_CONSOLE", "target": 300},
+            {"type": "PLAY_ON_DESKTOP", "target": 90},
+        ]
+    }
+    q_fallback = make_quest("3", name="Fallback Target", app_id="3")
+    q_fallback["config"]["task_config_v2"] = {
+        "tasks": {
+            "PLAY_ON_DESKTOP": {"type": "PLAY_ON_DESKTOP", "target": 0},
+            "PLAY_ON_CONSOLE": {"type": "PLAY_ON_CONSOLE", "target": 45},
+        }
+    }
+    q_invalid = make_quest("4", name="Invalid Target", app_id="4")
+    q_invalid["config"]["task_config_v2"] = {
+        "tasks": {
+            "PLAY_ON_DESKTOP": {"type": "PLAY_ON_DESKTOP", "target": "900"},
+            "WATCH_VIDEO": {"type": "WATCH_VIDEO", "target": -10},
+            "OTHER": {"type": "OTHER", "target": True},
+        }
+    }
+
+    board = build([q_dict, q_list, q_fallback, q_invalid])
+    by_name = {q.name: q for q in board.quests}
+
+    assert by_name["Dict Quest"].target_seconds == 900
+    assert by_name["Dict Quest"].recommended_minutes() == 15.0
+    assert by_name["Dict Quest"].duration_label() == "15m"
+
+    assert by_name["List Quest"].target_seconds == 90
+    assert by_name["List Quest"].recommended_minutes() == 1.5
+    assert by_name["List Quest"].duration_label() == "1m30s"
+
+    assert by_name["Fallback Target"].target_seconds == 45
+    assert by_name["Fallback Target"].duration_label() == "45s"
+
+    assert by_name["Invalid Target"].target_seconds is None
+    assert by_name["Invalid Target"].duration_label() == ""
+    assert by_name["Invalid Target"].recommended_minutes() == float(config.QUEST_MINUTES)
+    assert by_name["Invalid Target"].recommended_minutes(fallback=12) == 12.0
+
+
+def test_group_quests_preserves_max_positive_target_seconds():
+    q1 = make_quest("1", name="Grouped", app_id="999")
+    q1["config"]["task_config_v2"] = {"tasks": {"PLAY_ON_DESKTOP": {"target": 600}}}
+    q2 = make_quest("2", name="Grouped", app_id="999")
+    q2["config"]["task_config_v2"] = {"tasks": {"PLAY_ON_DESKTOP": {"target": 900}}}
+    q3 = make_quest("3", name="Grouped", app_id="999")
+
+    board = build([q1, q2, q3])
+    assert len(board.quests) == 1
+    assert board.quests[0].target_seconds == 900
+
+
+def test_load_quest_board_disk_cache_and_force_refresh(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORBIFIER_CACHE_DIR", str(tmp_path))
+    fetch_count = [0]
+
+    def fake_fetch(url, **kwargs):
+        if url == config.DISCORD_QUEST_API_URL:
+            fetch_count[0] += 1
+            return {"quests": [make_quest("1", name=f"Fetched {fetch_count[0]}")]}
+        return {"quests": []}
+
+    # Default use_cache=False never writes or reads disk cache
+    b0 = load_quest_board(fetcher=fake_fetch, now=NOW)
+    assert [q.name for q in b0.quests] == ["Fetched 1"]
+    assert list(tmp_path.glob("*.json")) == []
+
+    # use_cache=True populates cache, then hits without re-fetching
+    b1 = load_quest_board(fetcher=fake_fetch, now=NOW, use_cache=True)
+    assert [q.name for q in b1.quests] == ["Fetched 2"]
+    assert fetch_count[0] == 2
+
+    b2 = load_quest_board(fetcher=fake_fetch, now=NOW, use_cache=True)
+    assert [q.name for q in b2.quests] == ["Fetched 2"]
+    assert fetch_count[0] == 2
+
+    # force_refresh=True bypasses cache and updates it
+    b3 = load_quest_board(fetcher=fake_fetch, now=NOW, use_cache=True, force_refresh=True)
+    assert [q.name for q in b3.quests] == ["Fetched 3"]
+    assert fetch_count[0] == 3
+
+    b4 = load_quest_board(fetcher=fake_fetch, now=NOW, use_cache=True)
+    assert [q.name for q in b4.quests] == ["Fetched 3"]
+    assert fetch_count[0] == 3

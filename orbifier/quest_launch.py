@@ -35,6 +35,8 @@ class LaunchResult:
     auto_close: bool
     manifest_path: Path | None = None
     steam_app_id: int | None = None
+    control_file: Path | None = None
+    started: float | None = None
 
 
 def register_launched(
@@ -47,11 +49,18 @@ def register_launched(
     auto_close: bool,
     cleanup_root: Path | None = None,
     cleanup_extra: tuple[Path, ...] = (),
+    control_file: Path | None = None,
+    wall_started: float | None = None,
 ):
     """Add a started game process to *tracker*; return the Quest or None."""
     if tracker is None or not proc:
         return None
     parent = Path(exe_path).resolve().parent
+    extra_kwargs = {}
+    if control_file is not None:
+        extra_kwargs["control_file"] = control_file
+        if wall_started is not None:
+            extra_kwargs["wall_started"] = wall_started
     return tracker.add(
         Path(exe_path).name,
         proc,
@@ -63,11 +72,24 @@ def register_launched(
         # and their helpers must survive this cleanup.
         cleanup_files=tuple(faker.owned_helpers(parent)),
         cleanup_extra=cleanup_extra,
+        **extra_kwargs,
     )
 
 
-def _bounds(minutes, auto_close) -> tuple[float, bool, float]:
-    mins = float(config.QUEST_MINUTES if minutes is None else minutes)
+def _bounds(
+    minutes,
+    auto_close,
+    *,
+    quest: QuestInfo | None = None,
+) -> tuple[float, bool, float]:
+    if minutes is None:
+        mins = (
+            quest.recommended_minutes(config.QUEST_MINUTES)
+            if quest is not None
+            else float(config.QUEST_MINUTES)
+        )
+    else:
+        mins = float(minutes)
     if mins <= 0:
         mins = float(config.QUEST_MINUTES)
     close = bool(config.AUTO_CLOSE if auto_close is None else auto_close)
@@ -93,6 +115,7 @@ def launch_quest(
     manifest_mode: str = "installed",
     cleanup_manifest: bool = False,
     tracker=None,
+    control_file: Path | None = None,
 ) -> LaunchResult:
     """Single entry point for Quest Board launches.
 
@@ -105,10 +128,14 @@ def launch_quest(
     manual-delete behavior; the console board passes True.
     """
     if mode == "desktop":
-        return launch_desktop(
-            quest, db, faker, output_dir,
-            minutes=minutes, auto_close=auto_close, tracker=tracker,
-        )
+        desktop_kwargs = {
+            "minutes": minutes,
+            "auto_close": auto_close,
+            "tracker": tracker,
+        }
+        if control_file is not None:
+            desktop_kwargs["control_file"] = control_file
+        return launch_desktop(quest, db, faker, output_dir, **desktop_kwargs)
     if mode == "steam":
         steam_kwargs = {
             "minutes": minutes,
@@ -119,6 +146,8 @@ def launch_quest(
         }
         if db is not None:
             steam_kwargs["db"] = db
+        if control_file is not None:
+            steam_kwargs["control_file"] = control_file
         return launch_steam(quest, steam_path, faker, **steam_kwargs)
     raise QuestLaunchError(f"Unknown Quest Board launch mode: {mode}")
 
@@ -132,6 +161,7 @@ def launch_desktop(
     minutes=None,
     auto_close=None,
     tracker=None,
+    control_file: Path | None = None,
 ) -> LaunchResult:
     """Create and launch the database executable for *quest*.
 
@@ -160,19 +190,22 @@ def launch_desktop(
     except ValueError as e:
         raise QuestLaunchError(str(e)) from e
 
-    mins, close, duration_s = _bounds(minutes, auto_close)
+    mins, close, duration_s = _bounds(minutes, auto_close, quest=quest)
     start_time = time.time()
+    cf = Path(control_file) if control_file is not None else None
     path = faker.create_fake_game(exe_name, output_dir=output_dir)
     if not path:
         raise QuestLaunchError(f"Could not create {exe_name}.")
 
-    proc = faker.launch_executable(
-        path,
-        duration_s=duration_s,
-        start_time=start_time,
-        auto_close=close,
-        announce=False,
-    )
+    launch_kwargs = {
+        "duration_s": duration_s,
+        "start_time": start_time,
+        "auto_close": close,
+        "announce": False,
+    }
+    if cf is not None:
+        launch_kwargs["control_file"] = cf
+    proc = faker.launch_executable(path, **launch_kwargs)
     if not proc or proc.poll() is not None:
         faker.delete_fake_game(exe_name, output_dir=output_dir)
         raise QuestLaunchError(f"{exe_name} did not start. The game file was removed.")
@@ -187,12 +220,16 @@ def launch_desktop(
         duration_s=duration_s,
         minutes=mins,
         auto_close=close,
+        control_file=cf,
+        started=start_time,
     )
+    reg_kwargs = {"control_file": cf, "wall_started": start_time} if cf is not None else {}
     register_launched(
         tracker, faker, path, proc,
         duration_s=duration_s,
         auto_close=close,
         cleanup_root=_desktop_cleanup_root(faker, output_dir),
+        **reg_kwargs,
     )
     return result
 
@@ -208,6 +245,7 @@ def launch_steam(
     cleanup_manifest: bool = False,
     tracker=None,
     db=None,
+    control_file: Path | None = None,
 ) -> LaunchResult:
     """Write the Steam manifest and game file for *quest*, then start it.
 
@@ -261,15 +299,18 @@ def launch_steam(
         manifest.unlink(missing_ok=True)
         raise QuestLaunchError("Could not create the game file.")
 
-    mins, close, duration_s = _bounds(minutes, auto_close)
+    mins, close, duration_s = _bounds(minutes, auto_close, quest=quest)
     start_time = time.time()
-    proc = faker.launch_executable(
-        fake_exe,
-        duration_s=duration_s,
-        start_time=start_time,
-        auto_close=close,
-        announce=False,
-    )
+    cf = Path(control_file) if control_file is not None else None
+    launch_kwargs = {
+        "duration_s": duration_s,
+        "start_time": start_time,
+        "auto_close": close,
+        "announce": False,
+    }
+    if cf is not None:
+        launch_kwargs["control_file"] = cf
+    proc = faker.launch_executable(fake_exe, **launch_kwargs)
     if not proc or proc.poll() is not None:
         steam.delete_steam_game(
             steam_path, appid, info["installdir"], info["executable"]
@@ -290,12 +331,16 @@ def launch_steam(
         auto_close=close,
         manifest_path=manifest,
         steam_app_id=appid,
+        control_file=cf,
+        started=start_time,
     )
+    reg_kwargs = {"control_file": cf, "wall_started": start_time} if cf is not None else {}
     register_launched(
         tracker, faker, fake_exe, proc,
         duration_s=duration_s,
         auto_close=close,
         cleanup_root=steam.steamapps_path(steam_path) / "common",
         cleanup_extra=(manifest,) if cleanup_manifest else (),
+        **reg_kwargs,
     )
     return result

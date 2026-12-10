@@ -1390,7 +1390,7 @@ class OrbifierApp:
             return
 
         output_dir = Path(self.output_directory.get())
-        minutes = float(config.QUEST_MINUTES)
+        minutes = quest.recommended_minutes(config.QUEST_MINUTES)
         self.log(
             f"[*] Preparing {quest.name} · app ID {quest.app_id} · {minutes:g} min.",
             "info",
@@ -1408,13 +1408,13 @@ class OrbifierApp:
         self.run_task(f"Launching {quest.name}", work, done, self._refresh_quests)
 
     def _board_launch(self, quest, mode: str, *, output_dir=None, steam_path=None,
-                      manifest_mode: str = "installed"):
+                      manifest_mode: str = "installed", minutes=None):
         """The GUI's single path into the shared Quest Board launch core."""
         return launch_quest(
             quest, mode,
             db=self.db, faker=self.faker,
             output_dir=output_dir, steam_path=steam_path,
-            minutes=float(config.QUEST_MINUTES),
+            minutes=minutes,
             auto_close=bool(config.AUTO_CLOSE),
             manifest_mode=manifest_mode, tracker=self.quests,
         )

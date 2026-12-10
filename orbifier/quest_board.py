@@ -11,8 +11,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+import math
 
-from . import config
+from . import cache, config
 from .errors import QuestBoardError
 from .net import fetch_json
 from .steam import steam_app_id_from_link
@@ -86,6 +87,7 @@ class QuestInfo:
     availability: RegionAvailability
     age_gate: bool = False
     steam_app_id: str = ""
+    target_seconds: int | None = None
 
     @property
     def supported(self) -> bool:
@@ -95,6 +97,23 @@ class QuestInfo:
     @property
     def variant_count(self) -> int:
         return len(self.quest_ids)
+
+    def recommended_minutes(self, fallback: float | None = None) -> float:
+        """Return quest target duration in minutes, or *fallback* / config default."""
+        if self.target_seconds is not None and self.target_seconds > 0:
+            return round(self.target_seconds / 60.0, 2)
+        return float(config.QUEST_MINUTES if fallback is None else fallback)
+
+    def duration_label(self) -> str:
+        """Human-readable required duration (e.g. '15m', '1m30s'), or '' if unknown."""
+        if self.target_seconds is None or self.target_seconds <= 0:
+            return ""
+        mins, secs = divmod(int(self.target_seconds), 60)
+        if mins and secs:
+            return f"{mins}m{secs}s"
+        if mins:
+            return f"{mins}m"
+        return f"{secs}s"
 
     def expires_label(self) -> str:
         """Local end date/time, or "no end date" when the dataset has none."""
@@ -135,8 +154,22 @@ class QuestBoard:
         return sorted(result, key=lambda q: (not q.supported, q.name.casefold(), q.app_id))
 
 
-def load_quest_board(fetcher=fetch_json, now: datetime | None = None) -> QuestBoard:
+def load_quest_board(
+    fetcher=fetch_json,
+    now: datetime | None = None,
+    *,
+    use_cache: bool = False,
+    force_refresh: bool = False,
+) -> QuestBoard:
     """Fetch both public datasets and build a board snapshot."""
+    if use_cache and not force_refresh:
+        cached = cache.read_cache("quest_board", cache.QUEST_BOARD_CACHE_TTL_S)
+        if isinstance(cached, Mapping) and "quests" in cached and "regions" in cached:
+            try:
+                return build_quest_board(cached["quests"], cached["regions"], now=now)
+            except QuestBoardError:
+                pass
+
     quests_payload = fetcher(
         config.DISCORD_QUEST_API_URL,
         timeout=config.QUEST_API_TIMEOUT,
@@ -145,7 +178,13 @@ def load_quest_board(fetcher=fetch_json, now: datetime | None = None) -> QuestBo
         config.DISCORD_QUEST_REGIONS_URL,
         timeout=config.QUEST_API_TIMEOUT,
     )
-    return build_quest_board(quests_payload, regions_payload, now=now)
+    board = build_quest_board(quests_payload, regions_payload, now=now)
+    if use_cache:
+        cache.write_cache(
+            "quest_board",
+            {"quests": quests_payload, "regions": regions_payload},
+        )
+    return board
 
 
 def build_quest_board(
@@ -233,6 +272,49 @@ def _task_keys(cfg: Mapping) -> frozenset[str]:
             if keys:
                 return frozenset(keys)
     return frozenset()
+
+
+def _positive_seconds(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or value <= 0:
+        return None
+    return max(1, int(round(value)))
+
+
+def _task_target_seconds(cfg: Mapping) -> int | None:
+    """Extract required task duration in seconds, preferring PLAY_ON_DESKTOP."""
+    for section in ("task_config_v2", "task_config"):
+        part = cfg.get(section)
+        if not isinstance(part, Mapping):
+            continue
+        tasks = part.get("tasks")
+        fallback: int | None = None
+        if isinstance(tasks, Mapping):
+            for key, spec in tasks.items():
+                if not isinstance(spec, Mapping):
+                    continue
+                secs = _positive_seconds(spec.get("target"))
+                if secs is None:
+                    continue
+                if str(key).strip().upper() == "PLAY_ON_DESKTOP":
+                    return secs
+                if fallback is None:
+                    fallback = secs
+        elif isinstance(tasks, list):
+            for item in tasks:
+                if not isinstance(item, Mapping):
+                    continue
+                secs = _positive_seconds(item.get("target"))
+                if secs is None:
+                    continue
+                if str(item.get("type") or "").strip().upper() == "PLAY_ON_DESKTOP":
+                    return secs
+                if fallback is None:
+                    fallback = secs
+        if fallback is not None:
+            return fallback
+    return None
 
 
 def _reward_name(cfg: Mapping) -> str:
@@ -379,6 +461,7 @@ def _parse_quest(
         availability=RegionAvailability(is_global, available, known, exclude_based),
         age_gate=age_gate,
         steam_app_id=steam_app_id,
+        target_seconds=_task_target_seconds(cfg),
     )
 
 
@@ -417,6 +500,10 @@ def _group_quests(quests: list[QuestInfo], known: frozenset[str]) -> tuple[Quest
                 available = set(known)
 
         starts = [item.starts_at for item in items if item.starts_at is not None]
+        targets = [
+            item.target_seconds for item in items
+            if item.target_seconds is not None and item.target_seconds > 0
+        ]
         grouped.append(QuestInfo(
             quest_ids=tuple(sorted({qid for item in items for qid in item.quest_ids})),
             name=items[0].name,
@@ -434,5 +521,6 @@ def _group_quests(quests: list[QuestInfo], known: frozenset[str]) -> tuple[Quest
             ),
             age_gate=any(item.age_gate for item in items),
             steam_app_id=next((item.steam_app_id for item in items if item.steam_app_id), ""),
+            target_seconds=max(targets) if targets else None,
         ))
     return tuple(grouped)
