@@ -2,6 +2,7 @@
 discord_db.py – DiscordGamesDB class and database search mode.
 """
 
+import re
 import sys
 import time
 
@@ -12,6 +13,53 @@ from .ui import (
 )
 from .net import fetch_json
 from .errors import NetworkError, DatabaseLoadError
+
+# Known Windows executables for Discord app IDs whose public detectable entry
+# has no usable win32 executable yet.
+KNOWN_DISCORD_EXECUTABLES: dict[str, str] = {
+    "1451409609632911453": "Marathon.exe",
+}
+
+# Executables that are launchers, anti-cheat bootstrappers, installers, crash
+# reporters, or non-game extras rather than the main game binary.
+_SKIP_EXE_PATTERNS = (
+    '_be.exe', '_eac.exe', 'start_protected_game', 'easyanticheat',
+    'anticheat', 'battleye', 'eac_eos', 'launcher', 'unins',
+    'crash', 'bugsplat', 'report', 'update', 'setup', 'install',
+    'redist', 'prereq', 'bootstrap', 'artbook', 'soundtrack', 'advguide',
+)
+_SKIP_EXE_TOKEN_RE = re.compile(
+    r"(?<![a-z0-9])eac(?![a-z0-9])|[_-]be(?:\.exe)?$",
+    re.IGNORECASE,
+)
+# Secondary/non-default executables: deprioritized below clean main-game exes,
+# but still kept as a fallback if nothing better exists.
+_SECONDARY_EXE_TOKEN_RE = re.compile(
+    r"(?<![a-z0-9])(?:"
+    r"test|dev|debug|staging|profile|ptr|pts|beta|demo|trial|"
+    r"server|dedicated|editor|benchmark|config|helper|tool|tools|sdk|manual|guide|ost"
+    r")(?![a-z0-9])",
+    re.IGNORECASE,
+)
+
+
+def is_skipped_exe(name: str) -> bool:
+    """True when *name* looks like a launcher, anti-cheat, installer, or extra."""
+    lower = (name or "").replace("\\", "/").lower()
+    if not lower:
+        return True
+    if any(p in lower for p in _SKIP_EXE_PATTERNS):
+        return True
+    base = lower.rsplit("/", 1)[-1]
+    return bool(_SKIP_EXE_TOKEN_RE.search(base))
+
+
+def is_secondary_exe(name: str) -> bool:
+    """True when *name* looks like a test, dev, server, or helper build."""
+    lower = (name or "").replace("\\", "/").lower()
+    if not lower:
+        return False
+    return bool(_SECONDARY_EXE_TOKEN_RE.search(lower))
 
 
 class DiscordGamesDB:
@@ -96,27 +144,42 @@ class DiscordGamesDB:
         return None
 
     # ── executable helpers ────────────────────────────────────────────────────
-    _SKIP_EXE_PATTERNS = [
-        '_be.exe', '_eac.exe', 'launcher', 'unins',
-        'crash', 'report', 'update', 'setup', 'install',
-    ]
+    _SKIP_EXE_PATTERNS = list(_SKIP_EXE_PATTERNS)
 
     def _filter_win32_exes(self, game: dict, skip_patterns: bool = True) -> list:
-        result, seen = [], set()
-        for exe in game.get('executables', []):
-            if exe.get('os') != 'win32':
+        candidates, seen = [], set()
+        for idx, exe in enumerate(game.get('executables', [])):
+            if not isinstance(exe, dict) or exe.get('os') != 'win32':
                 continue
             name = exe.get('name', '')
             if name.startswith('>'):
                 name = name[1:]
-            name = name.replace('\\', '/')
-            if not name or name in seen:
+            name = name.replace('\\', '/').strip()
+            if not name:
                 continue
-            if skip_patterns and any(p in name.lower() for p in self._SKIP_EXE_PATTERNS):
+            if skip_patterns and (exe.get('is_launcher') or is_skipped_exe(name)):
                 continue
-            seen.add(name)
-            result.append(name)
-        return result
+            key = name.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            if skip_patterns:
+                rank = (
+                    bool(exe.get('arguments')),
+                    is_secondary_exe(name),
+                    idx,
+                )
+                candidates.append((rank, name))
+            else:
+                candidates.append((idx, name))
+
+        if candidates:
+            if skip_patterns:
+                candidates.sort(key=lambda item: item[0])
+            return [name for _, name in candidates]
+
+        known = KNOWN_DISCORD_EXECUTABLES.get(str(game.get('id', '')))
+        return [known] if known else []
 
     def get_win32_executable(self, game: dict) -> str | None:
         candidates = self._filter_win32_exes(game, skip_patterns=True)
@@ -134,6 +197,26 @@ class DiscordGamesDB:
             if str(game.get("id")) == key:
                 return game
         return None
+
+    def get_game_by_steam_app_id(self, steam_app_id) -> dict | None:
+        """Return the game whose third_party_skus includes Steam *steam_app_id*."""
+        if steam_app_id is None:
+            return None
+        key = str(steam_app_id).strip()
+        if not key:
+            return None
+        fallback = None
+        for game in self.games:
+            for sku in game.get("third_party_skus") or ():
+                if (isinstance(sku, dict)
+                        and str(sku.get("distributor", "")).lower() == "steam"
+                        and str(sku.get("id", "")) == key):
+                    if self.get_win32_executable(game):
+                        return game
+                    if fallback is None:
+                        fallback = game
+                    break
+        return fallback
 
 
 # ── Interactive UI ────────────────────────────────────────────────────────────

@@ -293,3 +293,60 @@ def test_steam_failed_start_rolls_the_setup_back(tmp_path, monkeypatch):
         launch_steam(make_quest(steam_app_id="12345"), steam_path, faker)
 
     assert deleted == [(steam_path, 12345, "Steam Game", "game.exe")]
+
+
+def test_steam_launch_uses_discord_db_when_steam_reports_launcher(tmp_path, monkeypatch):
+    faker = FakeFaker(tmp_path)
+    steam_path = tmp_path / "Steam"
+    (steam_path / "steamapps").mkdir(parents=True)
+    monkeypatch.setattr(quest_launch.steam, "fetch_steam_app_info", lambda appid: {
+        "name": "Warframe",
+        "installdir": "Warframe",
+        "executable": "Tools/Launcher.exe",
+        "depot_id": None,
+    })
+
+    def fake_create(faker_arg, path, executable):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"fake")
+        return True
+
+    monkeypatch.setattr(quest_launch.steam, "create_steam_fake_exe", fake_create)
+    db = FakeDB({
+        "id": "1402418586244612216",
+        "name": "Warframe",
+        "executables": [{"os": "win32", "name": "warframe.exe"}],
+    })
+    result = quest_launch.launch_quest(
+        make_quest(app_id="1402418586244612216", steam_app_id="230410"),
+        "steam",
+        db=db,
+        faker=faker,
+        steam_path=steam_path,
+    )
+    assert result.exe_path == steam_path / "steamapps/common/Warframe/warframe.exe"
+
+
+def test_steam_launch_for_marathon_creates_marathon_exe(tmp_path, monkeypatch):
+    faker = FakeFaker(tmp_path)
+    steam_path = tmp_path / "Steam"
+    (steam_path / "steamapps").mkdir(parents=True)
+    monkeypatch.setattr(quest_launch.steam, "fetch_steam_app_info", lambda appid: {
+        "name": "Marathon",
+        "installdir": "Marathon",
+        "executable": "MarathonLauncher.exe",
+        "depot_id": None,
+    })
+
+    def fake_create(faker_arg, path, executable):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"fake")
+        return True
+
+    monkeypatch.setattr(quest_launch.steam, "create_steam_fake_exe", fake_create)
+    result = launch_steam(
+        make_quest(app_id="1451409609632911453", steam_app_id="3065800"),
+        steam_path,
+        faker,
+    )
+    assert result.exe_path == steam_path / "steamapps/common/Marathon/Marathon.exe"

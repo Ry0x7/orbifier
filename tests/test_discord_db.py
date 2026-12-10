@@ -102,6 +102,83 @@ class TestFilterWin32Exes:
         assert "Minecraft.Windows.exe" in all_exes
         assert ">Minecraft.Windows.exe" not in all_exes
 
+    def test_skips_is_launcher_and_anticheat_entries(self):
+        db = _make_db_with_games([])
+        game = {
+            "id": "10",
+            "name": "Shooter",
+            "executables": [
+                {"os": "win32", "name": "shooter_bootstrap.exe", "is_launcher": True},
+                {"os": "win32", "name": "start_protected_game.exe", "is_launcher": False},
+                {"os": "win32", "name": "shooter_eac_eos.exe", "is_launcher": False},
+                {"os": "win32", "name": "shooter.exe", "is_launcher": False},
+            ],
+        }
+        assert db.get_win32_executable(game) == "shooter.exe"
+
+    def test_deprioritizes_secondary_and_argument_exes(self):
+        db = _make_db_with_games([])
+        marvel = {
+            "id": "1314395942253756416",
+            "name": "Marvel Rivals",
+            "executables": [
+                {"os": "win32", "name": "win64/marvel-win64-test.exe", "is_launcher": False},
+                {"os": "win32", "name": "marvelrivals/marvelrivals_launcher.exe", "is_launcher": False},
+                {"os": "win32", "name": "win64/marvel-win64-shipping.exe", "is_launcher": False},
+                {"os": "win32", "name": "win64/marvel.exe", "is_launcher": False},
+            ],
+        }
+        assert db.get_win32_executable(marvel) == "win64/marvel-win64-shipping.exe"
+
+        minecraft = {
+            "id": "1402418491272986635",
+            "name": "Minecraft",
+            "executables": [
+                {"os": "win32", "name": ">javaw.exe", "arguments": "net.minecraft.client.main.Main"},
+                {"os": "win32", "name": "minecraft.windows.exe"},
+            ],
+        }
+        assert db.get_win32_executable(minecraft) == "minecraft.windows.exe"
+
+    def test_does_not_false_match_words_containing_secondary_tokens(self):
+        db = _make_db_with_games([])
+        game = {
+            "id": "20",
+            "name": "Contest of Champions",
+            "executables": [
+                {"os": "win32", "name": "ContestOfChampions.exe"},
+                {"os": "win32", "name": "Other.exe"},
+            ],
+        }
+        assert db.get_win32_executable(game) == "ContestOfChampions.exe"
+
+    def test_marathon_resolves_known_exe_when_discord_list_is_empty(self):
+        db = _make_db_with_games([])
+        marathon = {"id": "1451409609632911453", "name": "Marathon", "executables": []}
+        assert db.get_win32_executable(marathon) == "Marathon.exe"
+        assert db.get_all_executables(marathon) == ["Marathon.exe"]
+
+    def test_get_game_by_steam_app_id_prefers_entry_with_exe(self):
+        games = [
+            {
+                "id": "empty",
+                "name": "Warframe Duplicate",
+                "executables": [],
+                "third_party_skus": [{"distributor": "steam", "id": "230410"}],
+            },
+            {
+                "id": "real",
+                "name": "Warframe",
+                "executables": [{"os": "win32", "name": "warframe.exe"}],
+                "third_party_skus": [{"distributor": "steam", "id": "230410"}],
+            },
+        ]
+        db = _make_db_with_games(games)
+        assert db.get_game_by_steam_app_id(230410)["id"] == "real"
+        assert db.get_game_by_steam_app_id("230410")["id"] == "real"
+        assert db.get_game_by_steam_app_id("999999") is None
+        assert db.get_game_by_steam_app_id(None) is None
+
 
 COD_GAMES = [
     {

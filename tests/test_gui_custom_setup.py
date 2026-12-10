@@ -237,3 +237,34 @@ def test_create_and_launch_requires_a_live_process(app, tmp_path, monkeypatch, p
     assert "did not start. No quest was tracked." in log
     assert len(app.quests.quests) == before
     assert cleaned
+
+
+def test_steam_marathon_offline_fallback_and_delete_use_marathon_exe(app, tmp_path, monkeypatch):
+    steamapps = tmp_path / "steamapps"
+    steamapps.mkdir(parents=True)
+    app.steam_path.delete(0, "end")
+    app.steam_path.insert(0, str(steamapps))
+    app.steam_query.delete(0, "end")
+    app.steam_query.insert(0, "3065800")
+    app.steam_search()
+    app.steam_install.delete(0, "end")
+    app.steam_override.delete(0, "end")
+
+    monkeypatch.setattr(app, "run_task", lambda label, fn, done, *a: done(fn()))
+    monkeypatch.setattr(gui.steam, "fetch_steam_app_info", lambda appid: None)
+    confirmations = []
+    monkeypatch.setattr(gui.messagebox, "askyesno",
+                        lambda title, text, **kw: confirmations.append(text) or False)
+    app.steam_create()
+    assert len(confirmations) == 1
+    assert str(steamapps / "common/Marathon/Marathon.exe") in confirmations[0]
+
+    acf = steamapps / "appmanifest_3065800.acf"
+    acf.write_text("manifest")
+    exe = steamapps / "common/Marathon/Marathon.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"exe")
+    monkeypatch.setattr(gui.messagebox, "askyesno", lambda *a, **kw: True)
+    app.steam_delete()
+    assert not acf.exists()
+    assert not exe.exists()

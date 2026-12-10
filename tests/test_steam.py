@@ -104,6 +104,45 @@ class TestPickWindowsExe:
     def test_empty_launch(self):
         assert _pick_windows_exe({}) is None
 
+    def test_skips_launcher_and_picks_real_exe(self):
+        launch = {
+            "1": {"executable": "redprelauncher.exe", "type": "default", "config": {"oslist": "windows"}},
+            "2": {"executable": r"bin\x64\Cyberpunk2077.exe", "type": "default"},
+            "3": {"executable": "Cyberpunk2077.app", "config": {"oslist": "macos"}},
+        }
+        assert _pick_windows_exe(launch) == "bin/x64/Cyberpunk2077.exe"
+
+    def test_skips_anticheat_and_bonus_extras(self):
+        launch = {
+            "0": {"executable": "Game/start_protected_game.exe", "type": "default"},
+            "1": {"executable": "ArtbookOST/ELDEN RING Digital Artbook & Soundtrack.exe"},
+            "2": {"executable": "AdvGuide/ELDEN RING Adventure Guide.exe"},
+        }
+        assert _pick_windows_exe(launch) is None
+
+    def test_sorts_launch_keys_numerically_and_ranks_release_before_dev(self):
+        launch = {
+            "0": {"executable": "start_protected_game.exe", "type": "default", "config": {"oslist": "windows"}},
+            "7": {"executable": r"bin\dev\game_dev.exe", "type": "option1", "config": {"oslist": "windows"}},
+            "8": {"executable": r"bin\release\game_release.exe", "type": "option3", "config": {"oslist": "windows"}},
+            "9": {"executable": r"bin\profile\game_profile.exe", "type": "option2", "config": {"oslist": "windows"}},
+        }
+        assert _pick_windows_exe(launch) == "bin/release/game_release.exe"
+
+        numeric = {
+            "10": {"executable": "later.exe", "config": {"oslist": "windows"}},
+            "2": {"executable": "earlier.EXE", "config": {"oslist": "windows"}},
+        }
+        assert _pick_windows_exe(numeric) == "earlier.EXE"
+
+    def test_deprioritizes_dlc_and_beta_launch_entries(self):
+        launch = {
+            "0": {"executable": "dlc_tool.exe", "config": {"oslist": "windows", "ownsdlc": "999"}},
+            "1": {"executable": "beta_client.exe", "config": {"oslist": "windows", "betakey": "beta"}},
+            "2": {"executable": "game.exe", "config": {"oslist": "windows"}},
+        }
+        assert _pick_windows_exe(launch) == "game.exe"
+
 
 class TestCustomSteamSetup:
     def test_cli_fc27_setup_writes_matching_manifest_and_executable(self, tmp_path, monkeypatch):
@@ -163,6 +202,82 @@ class TestCustomSteamSetup:
                 "config": {"installdir": "EA SPORTS FC 27", "launch": {
                     "0": {"executable": "link2ea://launch"}}}}}})
         assert steam.fetch_steam_app_info(4080220)["executable"] == "fc27.exe"
+
+    @pytest.mark.parametrize("appid,installdir", [
+        (3065800, "Marathon"),
+        (4254230, "Marathon Server Slam"),
+    ])
+    def test_marathon_metadata_uses_marathon_exe_instead_of_launcher(self, monkeypatch, appid, installdir):
+        monkeypatch.setattr(steam, "loading_animation", lambda *a: None)
+        monkeypatch.setattr(steam, "fetch_json", lambda *a: {
+            "data": {str(appid): {"common": {"name": installdir},
+                "config": {"installdir": installdir, "launch": {
+                    "0": {"executable": "MarathonLauncher.exe", "config": {"oslist": "windows"}}}}}}})
+        assert steam.fetch_steam_app_info(appid)["executable"] == "Marathon.exe"
+
+    def test_generic_launcher_only_steam_app_derives_game_exe(self, monkeypatch):
+        monkeypatch.setattr(steam, "loading_animation", lambda *a: None)
+        monkeypatch.setattr(steam, "fetch_json", lambda *a: {
+            "data": {"999001": {"common": {"name": "Starbound Saga"},
+                "config": {"installdir": "Starbound Saga Playtest", "launch": {
+                    "0": {"executable": "StarboundSagaLauncher.exe", "config": {"oslist": "windows"}}}}}}})
+        assert steam.fetch_steam_app_info(999001)["executable"] == "StarboundSaga.exe"
+
+    def test_unrelated_launcher_prefix_falls_back_to_installdir(self, monkeypatch):
+        monkeypatch.setattr(steam, "loading_animation", lambda *a: None)
+        monkeypatch.setattr(steam, "fetch_json", lambda *a: {
+            "data": {"1086940": {"common": {"name": "Baldur's Gate 3"},
+                "config": {"installdir": "Baldurs Gate 3", "launch": {
+                    "0": {"executable": r"Launcher\LariLauncher.exe", "config": {"oslist": "windows"}}}}}}})
+        assert steam.fetch_steam_app_info(1086940)["executable"] == "Baldurs Gate 3.exe"
+
+    def test_resolve_steam_executable_prefers_discord_db_and_keeps_matching_subpath(self):
+        from orbifier.discord_db import DiscordGamesDB
+        db = object.__new__(DiscordGamesDB)
+        db.games = [
+            {
+                "id": "hd2",
+                "name": "HELLDIVERS 2",
+                "executables": [{"os": "win32", "name": "bin/helldivers2.exe"}],
+                "third_party_skus": [{"distributor": "steam", "id": "553850"}],
+            },
+            {
+                "id": "wwm",
+                "name": "Where Winds Meet",
+                "executables": [{"os": "win32", "name": "wwm.exe"}],
+                "third_party_skus": [{"distributor": "steam", "id": "3564740"}],
+            },
+            {
+                "id": "squad",
+                "name": "Squad",
+                "executables": [
+                    {"os": "win32", "name": "squad/squad_launcher.exe", "is_launcher": True},
+                    {"os": "win32", "name": "squad/squadgame/binaries/win64/squadgame.exe", "is_launcher": False},
+                ],
+                "third_party_skus": [{"distributor": "steam", "id": "393380"}],
+            },
+        ]
+
+        # Mismatching SteamCMD exe -> Discord DB wins
+        assert steam.resolve_steam_executable(
+            553850,
+            {"installdir": "Helldivers 2", "executable": "bin/release/stingray_win64_release.exe"},
+            db=db,
+        ) == "bin/helldivers2.exe"
+
+        # Matching basename -> preserve SteamCMD's exact relative path
+        assert steam.resolve_steam_executable(
+            3564740,
+            {"installdir": "Where Winds Meet", "executable": "Engine/Binaries/Win64r/wwm.exe"},
+            db=db,
+        ) == "Engine/Binaries/Win64r/wwm.exe"
+
+        # Redundant leading <installdir>/ from Discord DB is stripped
+        assert steam.resolve_steam_executable(
+            393380,
+            {"installdir": "Squad", "executable": "Squad.exe"},
+            db=db,
+        ) == "squadgame/binaries/win64/squadgame.exe"
 
     def test_parent_relative_path_does_not_duplicate_folder(self, tmp_path):
         target = steam_fake_exe_path(tmp_path, "EA SPORTS FC 27",

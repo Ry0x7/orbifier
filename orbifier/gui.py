@@ -1785,10 +1785,15 @@ class OrbifierApp:
                 self.log("[*] Using the search name. Set OVERRIDE EXE to the real path.", "info")
                 info = {"name": game["name"], "installdir": game["name"],
                         "executable": "Game.exe", "depot_id": None}
-                if appid == 4080220:
-                    info.update(name="EA SPORTS FC™ 27", installdir="EA SPORTS FC 27", executable="fc27.exe")
+                known = steam.known_steam_app(appid)
+                if known:
+                    info.update(known)
+            else:
+                info = dict(info)
             if override:
                 info["executable"] = override.replace("\\", "/")
+            else:
+                info["executable"] = steam.resolve_steam_executable(appid, info, db=self.db)
             if install_override:
                 info["installdir"] = install_override
             info["installdir"] = steam.sanitize_installdir(info["installdir"])
@@ -1887,12 +1892,17 @@ class OrbifierApp:
         name = game["name"]
         installdir = install_override or name
         executable = override or "Game.exe"
-        if appid == 4080220:
-            name = "EA SPORTS FC™ 27"
+        known = steam.known_steam_app(appid)
+        if known:
+            name = known["name"]
             if not install_override:
-                installdir = "EA SPORTS FC 27"
+                installdir = known["installdir"]
             if not override:
-                executable = "fc27.exe"
+                executable = known["executable"]
+        elif not override and self.db is not None:
+            executable = steam.resolve_steam_executable(
+                appid, {"installdir": installdir, "executable": executable}, db=self.db,
+            )
 
         installdir = steam.sanitize_installdir(installdir)
         try:

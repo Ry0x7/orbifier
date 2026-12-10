@@ -110,12 +110,16 @@ def launch_quest(
             minutes=minutes, auto_close=auto_close, tracker=tracker,
         )
     if mode == "steam":
-        return launch_steam(
-            quest, steam_path, faker,
-            minutes=minutes, auto_close=auto_close,
-            manifest_mode=manifest_mode, cleanup_manifest=cleanup_manifest,
-            tracker=tracker,
-        )
+        steam_kwargs = {
+            "minutes": minutes,
+            "auto_close": auto_close,
+            "manifest_mode": manifest_mode,
+            "cleanup_manifest": cleanup_manifest,
+            "tracker": tracker,
+        }
+        if db is not None:
+            steam_kwargs["db"] = db
+        return launch_steam(quest, steam_path, faker, **steam_kwargs)
     raise QuestLaunchError(f"Unknown Quest Board launch mode: {mode}")
 
 
@@ -203,6 +207,7 @@ def launch_steam(
     manifest_mode: str = "installed",
     cleanup_manifest: bool = False,
     tracker=None,
+    db=None,
 ) -> LaunchResult:
     """Write the Steam manifest and game file for *quest*, then start it.
 
@@ -230,6 +235,10 @@ def launch_steam(
     info = steam.fetch_steam_app_info(appid)
     if not info:
         raise QuestLaunchError(f"Could not fetch Steam app info for app ID {appid}.")
+    info = dict(info)
+    info["executable"] = steam.resolve_steam_executable(
+        appid, info, db=db, discord_app_id=quest.app_id,
+    )
 
     try:
         fake_exe = steam.steam_fake_exe_path(

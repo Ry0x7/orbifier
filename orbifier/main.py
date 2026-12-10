@@ -84,7 +84,7 @@ def main() -> None:
                 elif choice == '3':
                     manual_mode(faker)
                 elif choice == '4':
-                    steam_quest_mode(faker)
+                    steam_quest_mode(faker, db=db)
                 elif choice == '5':
                     show_credits()
                 elif choice == '6':

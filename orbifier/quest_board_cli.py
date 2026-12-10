@@ -230,14 +230,14 @@ def _launch_desktop(quest, db, faker, tracker=None) -> None:
     _pause()
 
 
-def _launch_steam(quest, faker, tracker=None) -> None:
+def _launch_steam(quest, faker, tracker=None, db=None) -> None:
     """Resolve a Steam library, then launch through the shared core."""
     steam_path = _steam_library()
     if steam_path is None:
         _pause()
         return
     try:
-        result = _board_launch(quest, "steam", db=None, faker=faker,
+        result = _board_launch(quest, "steam", db=db, faker=faker,
                                tracker=tracker, steam_path=steam_path)
     except OrbifierError as e:
         print_color(f"[ERROR] {e}", Colors.RED, bold=True)
@@ -310,7 +310,7 @@ def _quest_action(quest, db, faker, tracker=None) -> None:
             print_color("[ERROR] Steam launch is unavailable for this quest.",
                         Colors.RED)
             return
-        _launch_steam(quest, faker, tracker)
+        _launch_steam(quest, faker, tracker, db=db)
     else:
         print_color("[ERROR] Enter d, s, or b.", Colors.RED)
         time.sleep(config.SLEEP_SHORT)

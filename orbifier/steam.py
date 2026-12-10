@@ -9,6 +9,7 @@ import time
 from pathlib import Path, PureWindowsPath
 
 from . import config, textmatch
+from .discord_db import is_secondary_exe, is_skipped_exe
 from .ui import (
     Colors, print_color, print_boxed_title,
     loading_animation, ask_confirm,
@@ -55,16 +56,167 @@ def get_steam_user_id() -> str:
 
 # ── API helpers ───────────────────────────────────────────────────────────────
 
-def _pick_windows_exe(launch: dict) -> str | None:
-    """Return the first Windows .exe found in a SteamCMD launch dict."""
-    for key in sorted(launch.keys()):
+# Known Steam overrides where SteamCMD only advertises a URI launcher or a
+# wrapper launcher instead of the actual game executable Discord detects.
+KNOWN_STEAM_APPS: dict[int, dict[str, str]] = {
+    4080220: {
+        "name": "EA SPORTS FC™ 27",
+        "installdir": "EA SPORTS FC 27",
+        "executable": "fc27.exe",
+    },
+    3065800: {
+        "name": "Marathon",
+        "installdir": "Marathon",
+        "executable": "Marathon.exe",
+    },
+    4254230: {
+        "name": "Marathon Server Slam",
+        "installdir": "Marathon Server Slam",
+        "executable": "Marathon.exe",
+    },
+}
+
+_SKIP_LAUNCH_TYPES = frozenset({"manual", "config", "editor", "server", "tool", "other"})
+_LAUNCHER_SUFFIX_RE = re.compile(r"[\s._-]*(?:pre)?launcher$", re.IGNORECASE)
+
+
+def known_steam_app(appid: int) -> dict[str, str] | None:
+    """Return a copy of the built-in metadata override for *appid*, if any."""
+    try:
+        entry = KNOWN_STEAM_APPS.get(int(appid))
+    except (TypeError, ValueError):
+        return None
+    return dict(entry) if entry else None
+
+
+def _launch_sort_key(key) -> tuple[int, int | str]:
+    text = str(key)
+    return (0, int(text)) if text.isdigit() else (1, text)
+
+
+def _iter_windows_launch_exes(launch: dict):
+    """Yield (normalized_exe, entry) for Windows .exe entries in numeric order."""
+    if not isinstance(launch, dict):
+        return
+    for key in sorted(launch.keys(), key=_launch_sort_key):
         entry = launch[key]
-        oslist = entry.get("config", {}).get("oslist", "windows")
-        if "windows" in oslist or oslist == "":
-            exe = entry.get("executable", "")
-            if exe.endswith(".exe"):
-                return exe.replace("\\", "/")
+        if not isinstance(entry, dict):
+            continue
+        cfg = entry.get("config")
+        if not isinstance(cfg, dict):
+            cfg = {}
+        oslist = str(cfg.get("oslist", "windows") or "").lower()
+        if "windows" not in oslist and oslist != "":
+            continue
+        exe = str(entry.get("executable", "") or "").strip()
+        if exe.lower().endswith(".exe"):
+            yield exe.replace("\\", "/"), entry
+
+
+def _pick_windows_exe(launch: dict) -> str | None:
+    """Return the best main-game Windows .exe from a SteamCMD launch dict.
+
+    Skips launchers, anti-cheat bootstrappers, installers, crash handlers, and
+    non-game tools/extras; ranks base-game default release binaries ahead of
+    DLC, beta-branch, dev/test/server, or alternate launch options.
+    """
+    candidates = []
+    for idx, (exe, entry) in enumerate(_iter_windows_launch_exes(launch)):
+        launch_type = str(entry.get("type", "") or "").lower()
+        if launch_type in _SKIP_LAUNCH_TYPES or is_skipped_exe(exe):
+            continue
+        cfg = entry.get("config") if isinstance(entry.get("config"), dict) else {}
+        rank = (
+            bool(cfg.get("ownsdlc")),
+            bool(cfg.get("betakey")),
+            is_secondary_exe(exe),
+            launch_type not in ("", "default"),
+            idx,
+        )
+        candidates.append((rank, exe))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0])
+    return candidates[0][1]
+
+
+def _exe_from_launcher_name(launch: dict, installdir: str, name: str) -> str | None:
+    """Derive `<Game>.exe` from a matching `<Game>Launcher.exe` when SteamCMD
+    only lists a launcher (e.g. `MarathonLauncher.exe` -> `Marathon.exe`)."""
+    for exe, _entry in _iter_windows_launch_exes(launch):
+        base = exe.rsplit("/", 1)[-1]
+        stem = base[:-4]
+        stripped = _LAUNCHER_SUFFIX_RE.sub("", stem).strip(" _-.")
+        if not stripped or stripped.lower() == stem.lower():
+            continue
+        candidate = f"{stripped}.exe"
+        if is_skipped_exe(candidate):
+            continue
+        if (textmatch.match_score(stripped, installdir) != textmatch.NO_MATCH
+                or textmatch.match_score(stripped, name) != textmatch.NO_MATCH):
+            return candidate
     return None
+
+
+def _strip_installdir_prefix(executable: str, installdir: str) -> str:
+    """Drop a redundant leading `<installdir>/` segment from a Discord exe path."""
+    cleaned = executable.replace("\\", "/").lstrip("/")
+    if "/" not in cleaned or not installdir:
+        return cleaned
+    head, rest = cleaned.split("/", 1)
+    if rest and textmatch.normalize(head) == textmatch.normalize(installdir):
+        return rest
+    return cleaned
+
+
+def _exes_match(steam_exe: str, discord_exe: str) -> bool:
+    """True when *steam_exe* already points to the executable Discord expects."""
+    s = (steam_exe or "").replace("\\", "/").lower()
+    d = (discord_exe or "").replace("\\", "/").lower()
+    if not s or not d:
+        return False
+    if "/" in d:
+        return s == d or s.endswith("/" + d)
+    return s.rsplit("/", 1)[-1] == d
+
+
+def resolve_steam_executable(
+    appid: int,
+    info: dict,
+    *,
+    db=None,
+    discord_app_id=None,
+) -> str:
+    """Pick the best Windows executable for a Steam app, consulting *db* when loaded.
+
+    Known Steam overrides win first. Otherwise, if Discord's detectable database
+    has a Windows executable for the app (matched by *discord_app_id* or Steam
+    SKU), keep SteamCMD's clean path when it already ends in that executable, or
+    use Discord's executable so Discord recognizes the running process.
+    """
+    known = known_steam_app(appid)
+    if known:
+        return known["executable"]
+
+    current = str(info.get("executable", "") or "")
+    if db is not None:
+        game = None
+        if discord_app_id is not None:
+            getter = getattr(db, "get_game_by_app_id", None)
+            if callable(getter):
+                game = getter(discord_app_id)
+        if game is None:
+            steam_getter = getattr(db, "get_game_by_steam_app_id", None)
+            if callable(steam_getter):
+                game = steam_getter(appid)
+        if game is not None:
+            exe_getter = getattr(db, "get_win32_executable", None)
+            discord_exe = exe_getter(game) if callable(exe_getter) else None
+            if discord_exe:
+                if current and not is_skipped_exe(current) and _exes_match(current, discord_exe):
+                    return current
+                return _strip_installdir_prefix(discord_exe, str(info.get("installdir", "")))
+    return current
 
 
 def fetch_steam_app_info(appid: int) -> dict | None:
@@ -80,11 +232,16 @@ def fetch_steam_app_info(appid: int) -> dict | None:
 
         name       = common_cfg.get("name", f"App {appid}")
         installdir = app_cfg.get("installdir", name)
-        executable = ("fc27.exe" if appid == 4080220
-                      else _pick_windows_exe(app_cfg.get("launch", {})))
-
-        if not executable:
-            executable = installdir.split("/")[-1] + ".exe"
+        launch     = app_cfg.get("launch", {})
+        known      = known_steam_app(appid)
+        if known:
+            executable = known["executable"]
+        else:
+            executable = (
+                _pick_windows_exe(launch)
+                or _exe_from_launcher_name(launch, installdir, name)
+                or f"{sanitize_installdir(installdir)}.exe"
+            )
 
         depot_id = next(
             (k for k, v in app_data.get("depots", {}).items()
@@ -469,7 +626,7 @@ def _prompt_app_info_manually(appid: int) -> dict:
     }
 
 
-def steam_quest_mode(faker) -> None:
+def steam_quest_mode(faker, db=None) -> None:
     """Write a Steam manifest and game file for a Steam quest."""
     print_boxed_title("STEAM QUEST", width=55, color=Colors.CYAN)
     print_color("[*] Steam Quest writes a manifest and a game file into your Steam library.", Colors.CYAN)
@@ -493,7 +650,12 @@ def steam_quest_mode(faker) -> None:
 
     appid = int(game['id'])
     print_color(f"\n[*] Selected {game['name']} (Steam app ID {appid}).", Colors.CYAN, bold=True)
-    info = fetch_steam_app_info(appid) or _prompt_app_info_manually(appid)
+    fetched = fetch_steam_app_info(appid)
+    if fetched:
+        info = dict(fetched)
+        info["executable"] = resolve_steam_executable(appid, info, db=db)
+    else:
+        info = _prompt_app_info_manually(appid)
 
     print(f"\n{Colors.BOLD}Steam app details:{Colors.RESET}")
     print(f"  Name:           {Colors.CYAN}{info['name']}{Colors.RESET}")
