@@ -219,11 +219,12 @@ def resolve_steam_executable(
     return current
 
 
-def fetch_steam_app_info(appid: int) -> dict | None:
+def fetch_steam_app_info(appid: int, *, quiet: bool = False) -> dict | None:
     """Fetch app info from SteamCMD API. Returns dict or None on failure."""
     url = f"{config.STEAMCMD_API_URL}/{appid}"
     try:
-        loading_animation(f"Fetching Steam app info for app ID {appid}", 1.2)
+        if not quiet:
+            loading_animation(f"Fetching Steam app info for app ID {appid}", 1.2)
         data = fetch_json(url)
 
         app_data   = data.get("data", {}).get(str(appid), {})
@@ -251,7 +252,8 @@ def fetch_steam_app_info(appid: int) -> dict | None:
         return {"name": name, "installdir": installdir, "executable": executable, "depot_id": depot_id}
 
     except NetworkError as e:
-        print_color(f"[!] SteamCMD API error: {e}", Colors.YELLOW)
+        if not quiet:
+            print_color(f"[!] SteamCMD API error: {e}", Colors.YELLOW)
         return None
 
 
@@ -263,14 +265,15 @@ def _store_search(term: str) -> list:
     return data.get("items", []) or []
 
 
-def search_steam_games(query: str) -> list:
+def search_steam_games(query: str, *, quiet: bool = False) -> list:
     """Search Steam store. Returns list of {id, name} dicts.
 
     Punctuation, symbols (®, ™, :, -, ...) and case are ignored; results are
     re-ranked locally so the closest name match comes first.
     """
     try:
-        loading_animation(f"Searching Steam for '{query}'", 1.0)
+        if not quiet:
+            loading_animation(f"Searching Steam for '{query}'", 1.0)
         cleaned = textmatch.normalize(query)
         results = _store_search(cleaned) if cleaned else []
         if not results and query.strip() and query.strip().lower() != cleaned:
@@ -278,7 +281,8 @@ def search_steam_games(query: str) -> list:
         # stable sort: keeps Steam's order among equally good matches
         return sorted(results, key=lambda g: textmatch.match_score(query, g.get("name", "")))
     except NetworkError as e:
-        print_color(f"[!] Steam search error: {e}", Colors.YELLOW)
+        if not quiet:
+            print_color(f"[!] Steam search error: {e}", Colors.YELLOW)
         return []
 
 
@@ -393,7 +397,7 @@ def is_steam_library(path: Path) -> bool:
 
 
 def generate_appmanifest(appid, name, installdir, steam_path, depot_id=None,
-                         manifest_mode="legacy"):
+                         manifest_mode="legacy", *, quiet: bool = False):
     """Write an appmanifest; overwrites any existing manifest for this app ID."""
     if not str(appid).isascii() or not str(appid).isdigit() or int(appid) <= 0:
         raise ValueError("Enter a positive Steam app ID.")
@@ -422,10 +426,12 @@ def generate_appmanifest(appid, name, installdir, steam_path, depot_id=None,
             shutil.rmtree(acf_path)
         with open(acf_path, "w", encoding="utf-8") as f:
             f.write(acf_content)
-        print_color(f"[OK] Created Steam manifest: {acf_path}", Colors.GREEN, bold=True)
+        if not quiet:
+            print_color(f"[OK] Created Steam manifest: {acf_path}", Colors.GREEN, bold=True)
         return acf_path
     except Exception as e:
-        print_color(f"[ERROR] Could not write the Steam manifest: {e}", Colors.RED, bold=True)
+        if not quiet:
+            print_color(f"[ERROR] Could not write the Steam manifest: {e}", Colors.RED, bold=True)
         return None
 
 
@@ -464,15 +470,18 @@ def executable_path(directory: Path, executable: str) -> Path:
     return target
 
 
-def create_steam_fake_exe(faker, fake_exe_path: Path, executable: str) -> bool:
+def create_steam_fake_exe(faker, fake_exe_path: Path, executable: str, *, quiet: bool = False) -> bool:
     """Copy the faker exe to *fake_exe_path*. Returns True on success."""
     try:
-        loading_animation(f"Creating {executable.split('/')[-1]}", 0.8)
+        if not quiet:
+            loading_animation(f"Creating {executable.split('/')[-1]}", 0.8)
         faker.copy_exe_to(fake_exe_path)
-        print_color(f"[OK] Created game file: {fake_exe_path}", Colors.GREEN, bold=True)
+        if not quiet:
+            print_color(f"[OK] Created game file: {fake_exe_path}", Colors.GREEN, bold=True)
         return True
     except Exception as e:
-        print_color(f"[ERROR] Could not create the game file: {e}", Colors.RED, bold=True)
+        if not quiet:
+            print_color(f"[ERROR] Could not create the game file: {e}", Colors.RED, bold=True)
         return False
 
 
@@ -552,17 +561,19 @@ def delete_steam_game(steam_path: Path, appid: int, installdir: str, executable:
 
 # ── Interactive UI for Steam Quest Mode ───────────────────────────────────────
 
-def _resolve_steam_path() -> Path | None:
-    """Auto-detect or prompt for Steam path."""
+def _resolve_steam_path(*, prompt_if_detected: bool = True) -> Path | None:
+    """Auto-detect Steam library, prompting when missing (or when *prompt_if_detected*)."""
     steam_path = get_steam_path()
     if steam_path and is_steam_library(steam_path):
+        if not prompt_if_detected:
+            return steam_path
         print_color(f"[*] Steam library: {steam_path}", Colors.CYAN)
     else:
         steam_path = None
         print_color("[!] Steam was not detected.", Colors.YELLOW)
     manual = input(
         f"{Colors.BOLD}Steam library or steamapps folder{Colors.RESET}"
-        " (blank = use detected): "
+        f"{' (blank = use detected)' if steam_path else ''}: "
     ).strip().strip('"')
     if not manual:
         if steam_path:
@@ -586,21 +597,16 @@ def _pick_steam_game(query: str) -> dict | None:
         return {"id": int(query), "name": f"App {int(query)}"}
     results = search_steam_games(query)
     if not results:
-        print_color(f"\n[!] No Steam results match \"{query}\".", Colors.YELLOW)
-        time.sleep(config.SLEEP_LONG)
+        print_color(f"[!] No Steam results match \"{query}\".", Colors.YELLOW)
         return None
 
     found = f"{len(results)} {'result' if len(results) == 1 else 'results'}"
-    print(f"\n{Colors.BOLD}{Colors.GREEN}Found {found}:{Colors.RESET}\n")
-    print(f"{Colors.GRAY}{'─' * 60}{Colors.RESET}")
+    print(f"\n{Colors.BOLD}{Colors.GREEN}Found {found}:{Colors.RESET}")
     for idx, game in enumerate(results, 1):
         print(f"  {Colors.BOLD}{Colors.CYAN}{idx:2d}.{Colors.RESET} {Colors.WHITE}{game['name']}{Colors.RESET}  {Colors.GRAY}(app ID {game['id']}){Colors.RESET}")
-        if idx < len(results):
-            print(f"{Colors.GRAY}{'─' * 60}{Colors.RESET}")
     print()
 
-    raw = input(f"{Colors.BOLD}Select a game{Colors.RESET} [1-{len(results)}] "
-                "(b = back): ").strip()
+    raw = input(f"{Colors.BOLD}Select a game{Colors.RESET} [1-{len(results)}] (b = back): ").strip()
     if raw.lower() in ('back', 'b', ''):
         return None
     try:
@@ -609,7 +615,6 @@ def _pick_steam_game(query: str) -> dict | None:
             raise ValueError
     except ValueError:
         print_color(f"[ERROR] Choose a number from 1 to {len(results)}.", Colors.RED)
-        time.sleep(config.SLEEP_SHORT)
         return None
     return results[idx - 1]
 
@@ -626,102 +631,184 @@ def _prompt_app_info_manually(appid: int) -> dict:
     }
 
 
-def steam_quest_mode(faker, db=None) -> None:
-    """Write a Steam manifest and game file for a Steam quest."""
+def steam_quest_mode(
+    faker,
+    db=None,
+    *,
+    tracker=None,
+    session_store=None,
+    minutes: float | None = None,
+    auto_close: bool | None = None,
+) -> None:
+    """Write a Steam manifest and headless game file for a Steam quest."""
     print_boxed_title("STEAM QUEST", width=55, color=Colors.CYAN)
-    print_color("[*] Steam Quest writes a manifest and a game file into your Steam library.", Colors.CYAN)
-    print_color("[*] Use it when a quest needs Steam to see the game as installed.", Colors.GRAY)
-    print_color("[*] Search for the base game, not a demo or DLC.", Colors.GRAY)
-    print()
 
-    steam_path = _resolve_steam_path()
+    try:
+        steam_path = _resolve_steam_path(prompt_if_detected=False)
+    except TypeError:
+        steam_path = _resolve_steam_path()
     if not steam_path:
         return
-    print_color(f"[OK] Steam library: {steam_path}", Colors.GREEN)
+    print_color(f"[*] Steam library: {steam_path} (type 'path <dir>' to change)", Colors.GRAY)
 
-    query = input(f"\n{Colors.BOLD}Game name or Steam app ID{Colors.RESET} "
-                  "(b = back): ").strip()
-    if query.lower() in ('back', 'b', ''):
-        return
+    while True:
+        query = input(f"\n{Colors.BOLD}Game name or Steam app ID{Colors.RESET} (b = back): ").strip()
+        if query.lower() in ('back', 'b', ''):
+            return
+        if query.lower().startswith("path "):
+            candidate = Path(query[5:].strip().strip('"')).expanduser()
+            if is_steam_library(candidate):
+                steam_path = candidate
+                print_color(f"[OK] Steam library: {steam_path}", Colors.GREEN)
+            else:
+                print_color(f"[ERROR] Steam library not found: {candidate}.", Colors.RED)
+            continue
 
-    game = _pick_steam_game(query)
-    if not game:
-        return
+        game = _pick_steam_game(query)
+        if not game:
+            continue
 
-    appid = int(game['id'])
-    print_color(f"\n[*] Selected {game['name']} (Steam app ID {appid}).", Colors.CYAN, bold=True)
-    fetched = fetch_steam_app_info(appid)
-    if fetched:
-        info = dict(fetched)
-        info["executable"] = resolve_steam_executable(appid, info, db=db)
-    else:
-        info = _prompt_app_info_manually(appid)
+        appid = int(game['id'])
+        fetched = fetch_steam_app_info(appid)
+        if fetched:
+            info = dict(fetched)
+            info["executable"] = resolve_steam_executable(appid, info, db=db)
+        else:
+            info = _prompt_app_info_manually(appid)
+        info['installdir'] = sanitize_installdir(info['installdir'])
+        mode = "installed"
 
-    print(f"\n{Colors.BOLD}Steam app details:{Colors.RESET}")
-    print(f"  Name:           {Colors.CYAN}{info['name']}{Colors.RESET}")
-    print(f"  Install folder: {Colors.CYAN}{info['installdir']}{Colors.RESET}")
-    print(f"  Executable:     {Colors.CYAN}{info['executable']}{Colors.RESET}")
+        while True:
+            try:
+                fake_exe_path = steam_fake_exe_path(steam_path, info['installdir'], info['executable'])
+            except ValueError as e:
+                print_color(f"[ERROR] {e}", Colors.RED)
+                break
+            acf_path = steamapps_path(steam_path) / f'appmanifest_{appid}.acf'
+            print(f"\n  {Colors.BOLD}{info['name']}{Colors.RESET} (app ID {appid}) · mode: {mode}")
+            print(f"  Manifest:  {Colors.GRAY}{acf_path}{Colors.RESET}")
+            print(f"  Game file: {Colors.GRAY}{fake_exe_path}{Colors.RESET}")
 
-    install_override = input("Install folder override (blank = detected): ").strip()
-    if install_override:
-        info['installdir'] = install_override
-    info['installdir'] = sanitize_installdir(info['installdir'])
-    override = input(f"\n{Colors.BOLD}Override executable path{Colors.RESET} (blank = detected): ").strip()
-    if override:
-        info['executable'] = override.replace("\\", "/")
+            raw_action = input(
+                f"{Colors.BOLD}Action{Colors.RESET} [Enter/l] launch  [e] edit overrides  [d] delete  [b] back: "
+            ).strip().lower()
+            if raw_action in ("b", "back"):
+                break
+            if raw_action in ("e", "edit"):
+                install_override = input(f"  Install folder [{info['installdir']}]: ").strip()
+                if install_override:
+                    info['installdir'] = sanitize_installdir(install_override)
+                override = input(f"  Executable [{info['executable']}]: ").strip()
+                if override:
+                    info['executable'] = override.replace("\\", "/")
+                new_mode = input(f"  Manifest style [installed/legacy] [{mode}]: ").strip().lower()
+                if new_mode in ("installed", "legacy"):
+                    mode = new_mode
+                elif new_mode:
+                    print_color("[ERROR] Choose installed or legacy.", Colors.RED)
+                continue
+            if raw_action in ("d", "delete"):
+                res = delete_steam_game(steam_path, appid, info['installdir'], info['executable'])
+                deleted = False
+                if res.get("manifest") and res["manifest"][1]:
+                    print_color(f"[OK] Deleted manifest: {res['manifest'][0]}", Colors.GREEN)
+                    deleted = True
+                if res.get("executable") and res["executable"][1]:
+                    print_color(f"[OK] Deleted game file: {res['executable'][0]}", Colors.GREEN)
+                    deleted = True
+                if res.get("folder") and res["folder"][1]:
+                    print_color(f"[OK] Removed empty folder: {res['folder'][0]}", Colors.GREEN)
+                    deleted = True
+                if not deleted:
+                    print_color("[!] No Steam files were deleted.", Colors.YELLOW)
+                break
+            if raw_action not in ("", "l", "launch", "y", "yes"):
+                print_color("[ERROR] Enter l, e, d, or b.", Colors.RED)
+                continue
 
-    mode = input("Manifest style [installed/legacy] (blank = installed): ").strip().lower() or "installed"
-    if mode not in ("installed", "legacy"):
-        print_color("[ERROR] Choose installed or legacy.", Colors.RED)
-        return
-    try:
-        fake_exe_path = steam_fake_exe_path(steam_path, info['installdir'], info['executable'])
-    except ValueError as e:
-        print_color(f"[ERROR] {e}", Colors.RED)
-        return
+            acf = generate_appmanifest(
+                appid, info['name'], info['installdir'], steam_path,
+                depot_id=info.get('depot_id'), manifest_mode=mode,
+            )
+            if not acf:
+                print_color("[ERROR] Could not create the Steam manifest.", Colors.RED)
+                break
 
-    acf_path = steamapps_path(steam_path) / f'appmanifest_{appid}.acf'
-    print(f"\n{Colors.BOLD}Summary:{Colors.RESET}")
-    print(f"  Manifest:  {Colors.GRAY}{acf_path}{Colors.RESET}")
-    print(f"  Game file: {Colors.GRAY}{fake_exe_path}{Colors.RESET}")
-    print(f"  Mode:      {mode}")
-    if fake_exe_path.exists() or acf_path.exists():
-        print_color("  [!] An existing Steam setup will be replaced.", Colors.YELLOW)
+            if not create_steam_fake_exe(faker, fake_exe_path, info['executable']):
+                acf.unlink(missing_ok=True)
+                break
 
-    choice = ask_confirm()
-    if choice == 'delete':
-        res = delete_steam_game(steam_path, appid, info['installdir'], info['executable'])
-        deleted = False
-        if res.get("manifest") and res["manifest"][1]:
-            print_color(f"[OK] Deleted manifest: {res['manifest'][0]}", Colors.GREEN)
-            deleted = True
-        if res.get("executable") and res["executable"][1]:
-            print_color(f"[OK] Deleted game file: {res['executable'][0]}", Colors.GREEN)
-            deleted = True
-        if res.get("folder") and res["folder"][1]:
-            print_color(f"[OK] Removed empty folder: {res['folder'][0]}", Colors.GREEN)
-            deleted = True
-        if not deleted:
-            print_color("[!] No Steam files were deleted.", Colors.YELLOW)
-        time.sleep(config.SLEEP_SHORT)
-        return
-    elif not choice:
-        print_color("\n[!] Launch cancelled.", Colors.YELLOW)
-        time.sleep(config.SLEEP_SHORT)
-        return
+            mins = float(config.QUEST_MINUTES if minutes is None else minutes)
+            close = bool(config.AUTO_CLOSE if auto_close is None else auto_close)
+            duration_s = max(1.0, mins * 60.0)
+            start_time = time.time()
+            control_file = (
+                session_store.new_control_file(info['name'])
+                if session_store is not None
+                else None
+            )
+            launch_kwargs = {
+                "duration_s": duration_s,
+                "start_time": start_time,
+                "auto_close": close,
+                "announce": False,
+            }
+            if control_file is not None:
+                launch_kwargs["control_file"] = control_file
+            try:
+                proc = faker.launch_executable(fake_exe_path, **launch_kwargs)
+            except TypeError:
+                proc = faker.launch_executable(fake_exe_path)
+            if not proc:
+                delete_steam_game(steam_path, appid, info['installdir'], info['executable'])
+                break
 
-    acf = generate_appmanifest(appid, info['name'], info['installdir'], steam_path,
-                               depot_id=info.get('depot_id'), manifest_mode=mode)
-    if not acf:
-        print_color("[ERROR] Could not create the Steam manifest.", Colors.RED)
-        time.sleep(config.SLEEP_SHORT)
-        return
+            cleanup_root = steamapps_path(steam_path) / "common"
+            helpers = (
+                tuple(faker.owned_helpers(fake_exe_path.resolve().parent))
+                if hasattr(faker, "owned_helpers")
+                else ()
+            )
+            if tracker is not None and proc:
+                extra_kw = {}
+                if control_file is not None:
+                    extra_kw["control_file"] = control_file
+                    extra_kw["wall_started"] = start_time
+                tracker.add(
+                    fake_exe_path.name,
+                    proc,
+                    fake_exe_path,
+                    duration_s=duration_s,
+                    auto_close=close,
+                    cleanup_root=cleanup_root,
+                    cleanup_files=helpers,
+                    cleanup_extra=(acf,),
+                    **extra_kw,
+                )
 
-    if not create_steam_fake_exe(faker, fake_exe_path, info['executable']):
-        acf.unlink(missing_ok=True)
-        time.sleep(config.SLEEP_SHORT)
-        return
+            rec_id = None
+            if session_store is not None and proc and getattr(proc, "pid", None):
+                rec = session_store.register(
+                    name=info['name'],
+                    exe_path=fake_exe_path,
+                    pid=proc.pid,
+                    duration_s=duration_s,
+                    started=start_time,
+                    auto_close=close,
+                    control_file=control_file,
+                    cleanup_root=cleanup_root,
+                    cleanup_files=helpers,
+                    cleanup_extra=(acf,),
+                    kind="steam",
+                )
+                rec_id = rec.id
 
-    print()
-    faker.launch_executable(fake_exe_path)
-    input(f"\n{Colors.GRAY}Press Enter to continue...{Colors.RESET}")
+            id_tag = f"#{rec_id} " if rec_id is not None else ""
+            ac_text = "auto-close ON" if close else "auto-close OFF"
+            print_color(
+                f"[OK] {id_tag}{info['name']} running through Steam (app ID {appid}, "
+                f"{mins:g}m, {ac_text}).",
+                Colors.GREEN,
+                bold=True,
+            )
+            break

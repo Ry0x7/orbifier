@@ -1,4 +1,4 @@
-"""Tests for the console Quest Board (no network, no launches)."""
+"""Tests for the streamlined console Quest Board (no network, no launches)."""
 
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -14,8 +14,15 @@ KNOWN = frozenset({"DE", "US"})
 STEAM_APP = "12345"
 
 
-def make_quest(name, app_id, *, tasks=("PLAY_ON_DESKTOP",), include=("US",),
-               steam_app_id=""):
+def make_quest(
+    name,
+    app_id,
+    *,
+    tasks=("PLAY_ON_DESKTOP",),
+    include=("US",),
+    steam_app_id="",
+    target_seconds=None,
+):
     availability = RegionAvailability(False, frozenset(include), KNOWN)
     return QuestInfo(
         quest_ids=(app_id,),
@@ -28,6 +35,7 @@ def make_quest(name, app_id, *, tasks=("PLAY_ON_DESKTOP",), include=("US",),
         expires_at=datetime(2030, 1, 1, tzinfo=timezone.utc),
         availability=availability,
         steam_app_id=steam_app_id,
+        target_seconds=target_seconds,
     )
 
 
@@ -56,7 +64,7 @@ class FakeDB:
 def board():
     return QuestBoard(
         quests=(
-            make_quest("US Quest", "111", steam_app_id=STEAM_APP),
+            make_quest("US Quest", "111", steam_app_id=STEAM_APP, target_seconds=900),
             make_quest("DE Quest", "222", include=("DE",)),
             make_quest("Video Quest", "333", tasks=("WATCH_VIDEO",)),
         ),
@@ -93,12 +101,13 @@ def test_filter_quests_by_region_name_and_desktop_scope(board):
     assert [q.name for q in quest_board_cli._filter_quests(board, "GLOBAL", "", True)] == []
 
 
-def test_quest_list_shows_app_id_and_steam_availability(board, db, capsys):
+def test_quest_list_shows_app_id_duration_and_steam_availability(board, db, capsys):
     quest_board_cli._print_quests(
         board.filter(region="US", desktop_only=True), db, "US", True
     )
     out = capsys.readouterr().out
     assert "app ID 111" in out
+    assert "[15m]" in out
     assert f"Steam: app ID {STEAM_APP}" in out
     assert "Desktop: usgame.exe" in out
     assert "desktop quests only" in out
@@ -127,8 +136,7 @@ def test_quest_detail_reports_an_unavailable_game_database(board, capsys):
     assert "not in the game database" not in out
 
 
-def test_quest_action_reports_an_unavailable_game_database(board, monkeypatch, capsys):
-    monkeypatch.setattr(quest_board_cli, "_pause", lambda prompt="": None)
+def test_quest_action_reports_an_unavailable_game_database(board, capsys):
     quest = next(q for q in board.quests if q.name == "DE Quest")
     quest_board_cli._quest_action(quest, None, object())
     assert "the game database is not loaded" in capsys.readouterr().out
@@ -141,17 +149,13 @@ def test_steam_library_refuses_when_nothing_is_detected(monkeypatch, capsys):
     assert "[ERROR] Steam was not detected" in capsys.readouterr().out
 
 
-def test_steam_library_uses_detected_or_typed_path(tmp_path, monkeypatch):
+def test_steam_library_auto_uses_detected_without_prompt(tmp_path, monkeypatch):
     detected = tmp_path / "Steam"
     (detected / "steamapps").mkdir(parents=True)
     monkeypatch.setattr(quest_board_cli.steam, "get_steam_path", lambda: detected)
-    feed_inputs(monkeypatch, [""])
+    # Should not call input() at all when Steam is detected!
+    monkeypatch.setattr("builtins.input", lambda *a: (_ for _ in ()).throw(AssertionError("unexpected prompt")))
     assert quest_board_cli._steam_library() == detected
-
-    typed = tmp_path / "Library"
-    (typed / "steamapps").mkdir(parents=True)
-    feed_inputs(monkeypatch, [str(typed)])
-    assert quest_board_cli._steam_library() == typed
 
 
 def test_steam_library_refuses_a_missing_typed_path(tmp_path, monkeypatch, capsys):
@@ -164,18 +168,23 @@ def test_steam_library_refuses_a_missing_typed_path(tmp_path, monkeypatch, capsy
     assert "[OK]" not in out
 
 
-def test_launch_desktop_uses_the_shared_core(tmp_path, monkeypatch, db, faker, capsys):
+def test_launch_desktop_uses_the_shared_core_with_zero_prompts(tmp_path, monkeypatch, db, faker, capsys):
     calls = []
     tracker = object()
-    result = SimpleNamespace(exe_path=tmp_path / "usgame.exe")
+    result = SimpleNamespace(
+        exe_path=tmp_path / "usgame.exe",
+        minutes=15.0,
+        auto_close=True,
+        proc=SimpleNamespace(pid=None),
+    )
     monkeypatch.setattr(
         quest_board_cli, "launch_quest",
         lambda *a, **kw: calls.append((a, kw)) or result,
     )
-    feed_inputs(monkeypatch, [str(tmp_path), ""])
+    monkeypatch.setattr("builtins.input", lambda *a: (_ for _ in ()).throw(AssertionError("unexpected prompt")))
 
     quest = make_quest("US Quest", "111")
-    quest_board_cli._launch_desktop(quest, db, faker, tracker)
+    quest_board_cli._launch_desktop(quest, db, faker, tracker, output_dir=tmp_path)
 
     args, kwargs = calls[0]
     assert args == (quest, "desktop")
@@ -184,31 +193,35 @@ def test_launch_desktop_uses_the_shared_core(tmp_path, monkeypatch, db, faker, c
         "faker": faker,
         "output_dir": tmp_path,
         "steam_path": None,
-        "minutes": config.QUEST_MINUTES,
+        "minutes": None,
         "auto_close": config.AUTO_CLOSE,
         "cleanup_manifest": True,
         "tracker": tracker,
     }
     out = capsys.readouterr().out
-    assert "[OK] US Quest is running as usgame.exe." in out
+    assert "[OK] US Quest is running as usgame.exe" in out
     assert "cleaned up when you exit this console session" in out
 
 
-def test_launch_steam_uses_the_shared_core(tmp_path, monkeypatch, faker, capsys):
+def test_launch_steam_uses_the_shared_core_with_zero_prompts(tmp_path, monkeypatch, faker, capsys):
     steam_path = tmp_path / "Steam"
     (steam_path / "steamapps").mkdir(parents=True)
     monkeypatch.setattr(quest_board_cli.steam, "get_steam_path", lambda: steam_path)
     calls = []
     result = SimpleNamespace(
-        name="Steam Game", steam_app_id=STEAM_APP,
+        name="Steam Game",
+        steam_app_id=STEAM_APP,
         manifest_path=steam_path / "appmanifest_12345.acf",
         exe_path=steam_path / "game.exe",
+        minutes=15.0,
+        auto_close=True,
+        proc=SimpleNamespace(pid=None),
     )
     monkeypatch.setattr(
         quest_board_cli, "launch_quest",
         lambda *a, **kw: calls.append((a, kw)) or result,
     )
-    feed_inputs(monkeypatch, ["", ""])
+    monkeypatch.setattr("builtins.input", lambda *a: (_ for _ in ()).throw(AssertionError("unexpected prompt")))
 
     quest = make_quest("US Quest", "111", steam_app_id=STEAM_APP)
     tracker = object()
@@ -221,7 +234,7 @@ def test_launch_steam_uses_the_shared_core(tmp_path, monkeypatch, faker, capsys)
         "faker": faker,
         "output_dir": None,
         "steam_path": steam_path,
-        "minutes": config.QUEST_MINUTES,
+        "minutes": None,
         "auto_close": config.AUTO_CLOSE,
         "cleanup_manifest": True,
         "tracker": tracker,
@@ -231,68 +244,56 @@ def test_launch_steam_uses_the_shared_core(tmp_path, monkeypatch, faker, capsys)
     assert "cleaned up when you exit this console session" in out
 
 
-def test_board_mode_filters_and_returns_to_menu(board, db, faker, monkeypatch, capsys):
-    monkeypatch.setattr(quest_board_cli, "load_quest_board", lambda: board)
-    feed_inputs(monkeypatch, ["US", "", "y", "back"])
+def test_board_mode_shows_quests_immediately_and_filters_inline(board, db, faker, monkeypatch, capsys):
+    monkeypatch.setattr(quest_board_cli, "load_quest_board", lambda **kw: board)
+    # No pre-filter prompts! Immediately lists quests, then r US filters, then b exits.
+    feed_inputs(monkeypatch, ["r US", "b"])
 
     quest_board_cli.quest_board_mode(db, faker)
 
     out = capsys.readouterr().out
     assert "US Quest" in out
-    assert "DE Quest" not in out
     assert "app ID 111" in out
+    assert "QUEST BOARD · US" in out
 
 
-def test_board_mode_launches_selected_desktop_quest(
-    board, db, faker, tmp_path, monkeypatch, capsys
-):
-    monkeypatch.setattr(quest_board_cli, "load_quest_board", lambda: board)
-    monkeypatch.setattr(quest_board_cli, "time", SimpleNamespace(sleep=lambda *a: None))
-    calls = []
-    result = SimpleNamespace(exe_path=tmp_path / "usgame.exe")
-    monkeypatch.setattr(
-        quest_board_cli, "launch_quest",
-        lambda *a, **kw: calls.append((a, kw)) or result,
-    )
-    feed_inputs(monkeypatch, ["US", "", "y", "1", "d", str(tmp_path), "", "back"])
-
-    quest_board_cli.quest_board_mode(db, faker)
-
-    assert calls[0][0][0].name == "US Quest"
-    assert "[OK] US Quest is running" in capsys.readouterr().out
-
-
-def test_board_mode_launches_selected_steam_quest(
+def test_board_mode_one_step_desktop_and_steam_shortcuts(
     board, db, faker, tmp_path, monkeypatch, capsys
 ):
     steam_path = tmp_path / "Steam"
     (steam_path / "steamapps").mkdir(parents=True)
-    monkeypatch.setattr(quest_board_cli, "load_quest_board", lambda: board)
+    monkeypatch.setattr(quest_board_cli, "load_quest_board", lambda **kw: board)
     monkeypatch.setattr(quest_board_cli.steam, "get_steam_path", lambda: steam_path)
     calls = []
-    result = SimpleNamespace(
-        name="Steam Game", steam_app_id=STEAM_APP,
-        manifest_path=steam_path / "manifest.acf",
-        exe_path=steam_path / "game.exe",
-    )
-    monkeypatch.setattr(
-        quest_board_cli, "launch_quest",
-        lambda *a, **kw: calls.append((a, kw)) or result,
-    )
-    feed_inputs(monkeypatch, ["US", "", "y", "1", "s", "", "", "back"])
+
+    def fake_launch(quest, mode, **kw):
+        calls.append((quest.name, mode, kw))
+        return SimpleNamespace(
+            name=quest.app_name,
+            steam_app_id=STEAM_APP,
+            manifest_path=steam_path / "manifest.acf",
+            exe_path=tmp_path / "usgame.exe",
+            minutes=kw.get("minutes") or 15.0,
+            auto_close=kw.get("auto_close", True),
+            proc=SimpleNamespace(pid=None),
+        )
+
+    monkeypatch.setattr(quest_board_cli, "launch_quest", fake_launch)
+    # Filter to US, set custom timer 22m, launch desktop directly (d 1), launch steam directly (s 1), back!
+    feed_inputs(monkeypatch, ["r US", "t 22", "d 1", "s 1", "b"])
 
     quest_board_cli.quest_board_mode(db, faker)
 
-    assert calls[0][0][0].name == "US Quest"
-    assert "Steam Game is running through Steam" in capsys.readouterr().out
+    assert len(calls) == 2
+    assert calls[0][0] == "US Quest" and calls[0][1] == "desktop" and calls[0][2]["minutes"] == 22.0
+    assert calls[1][0] == "US Quest" and calls[1][1] == "steam" and calls[1][2]["minutes"] == 22.0
 
 
 def test_board_mode_reports_load_errors(db, faker, monkeypatch, capsys):
-    def explode():
+    def explode(**kw):
         raise QuestBoardError("dataset unavailable")
 
     monkeypatch.setattr(quest_board_cli, "load_quest_board", explode)
-    monkeypatch.setattr(quest_board_cli.time, "sleep", lambda *a: None)
 
     quest_board_cli.quest_board_mode(db, faker)
 
@@ -301,11 +302,9 @@ def test_board_mode_reports_load_errors(db, faker, monkeypatch, capsys):
     assert "Check your connection" in out
 
 
-def test_board_mode_lets_filters_be_adjusted_after_an_empty_result(
-    board, db, faker, monkeypatch, capsys
-):
-    monkeypatch.setattr(quest_board_cli, "load_quest_board", lambda: board)
-    feed_inputs(monkeypatch, ["GLOBAL", "", "y", "US", "", "y", "back"])
+def test_board_mode_handles_empty_filter_result_inline(board, db, faker, monkeypatch, capsys):
+    monkeypatch.setattr(quest_board_cli, "load_quest_board", lambda **kw: board)
+    feed_inputs(monkeypatch, ["r GLOBAL", "r US", "b"])
 
     quest_board_cli.quest_board_mode(db, faker)
 
@@ -315,30 +314,22 @@ def test_board_mode_lets_filters_be_adjusted_after_an_empty_result(
     assert "US Quest" in out
 
 
-def test_board_mode_shows_an_empty_board_as_an_empty_state(db, faker, monkeypatch, capsys):
+def test_board_mode_shows_empty_board_cleanly(db, faker, monkeypatch, capsys):
     empty = QuestBoard(quests=(), regions=())
-    monkeypatch.setattr(quest_board_cli, "load_quest_board", lambda: empty)
-    pauses = []
-    monkeypatch.setattr(quest_board_cli, "_pause", lambda prompt="": pauses.append(prompt))
-    feed_inputs(monkeypatch, [])
+    monkeypatch.setattr(quest_board_cli, "load_quest_board", lambda **kw: empty)
 
     quest_board_cli.quest_board_mode(db, faker)
 
     out = capsys.readouterr().out
     assert "0 active quests" in out
-    assert "No active quests right now" in out
     assert "could not be loaded" not in out
-    assert pauses == ["Press Enter to return to the menu..."]
 
 
-def test_board_mode_makes_every_quest_reachable(db, faker, monkeypatch, capsys):
-    quests = tuple(
-        make_quest(f"Quest {index}", str(index)) for index in range(1, 37)
-    )
+def test_board_mode_reaches_all_quests_and_toggles_all_tasks(db, faker, monkeypatch, capsys):
+    quests = tuple(make_quest(f"Quest {index}", str(index)) for index in range(1, 37))
     full = QuestBoard(quests=quests, regions=tuple(sorted(KNOWN)), fetched_at=NOW)
-    monkeypatch.setattr(quest_board_cli, "load_quest_board", lambda: full)
-    monkeypatch.setattr(quest_board_cli, "_pause", lambda prompt="": None)
-    feed_inputs(monkeypatch, ["ALL", "", "n", "36", "back"])
+    monkeypatch.setattr(quest_board_cli, "load_quest_board", lambda **kw: full)
+    feed_inputs(monkeypatch, ["a", "36", "b", "b"])
 
     quest_board_cli.quest_board_mode(db, faker)
 

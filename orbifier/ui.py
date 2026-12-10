@@ -2,6 +2,7 @@
 ui.py – Terminal UI helpers: colors, banners, animations, menus, credits.
 """
 
+import os
 import sys
 import time
 
@@ -38,24 +39,87 @@ def set_output_hook(hook) -> None:
     _output_hook = hook
 
 
+# Fast mode (set by the scriptable CLI): skip cosmetic spinners and delays.
+_fast_mode: bool = False
+
+# None = auto: colors unless NO_COLOR is set or stdout is not a terminal.
+_color_enabled: bool | None = None
+
+
+def set_fast_mode(enabled: bool) -> None:
+    """Skip loading_animation() delays when *enabled*."""
+    global _fast_mode
+    _fast_mode = bool(enabled)
+
+
+def is_fast_mode() -> bool:
+    return _fast_mode
+
+
+def set_color_enabled(enabled: bool | None) -> None:
+    """Force colors on/off, or pass None to auto-detect."""
+    global _color_enabled
+    _color_enabled = enabled
+
+
+def color_enabled() -> bool:
+    """True when terminal output should carry ANSI color codes."""
+    if _color_enabled is not None:
+        return _color_enabled
+    if os.environ.get("NO_COLOR"):
+        return False
+    try:
+        return sys.stdout.isatty()
+    except Exception:
+        return False
+
+
+def _palette():
+    return Colors if color_enabled() else _NoColors
+
+
+def enable_windows_ansi() -> None:
+    """Turn on VT100 escape processing for stdout's Windows console (no-op elsewhere)."""
+    if os.name != "nt":
+        return
+    try:
+        if not sys.stdout.isatty():
+            return
+        import ctypes
+        import msvcrt
+        handle = ctypes.c_void_p(msvcrt.get_osfhandle(sys.stdout.fileno()))
+        mode = ctypes.c_uint32()
+        kernel32 = ctypes.windll.kernel32
+        if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004
+            kernel32.SetConsoleMode(handle, mode.value | ENABLE_VIRTUAL_TERMINAL_PROCESSING)
+    except Exception:
+        pass
+
+
 def print_color(text, color=Colors.WHITE, bold=False):
     """Print colored text."""
-    style = Colors.BOLD if bold else ''
-    print(f"{style}{color}{text}{Colors.RESET}")
+    if color_enabled():
+        style = Colors.BOLD if bold else ''
+        print(f"{style}{color}{text}{Colors.RESET}")
+    else:
+        print(text)
     if _output_hook is not None:
         _output_hook(text, color)
 
 
 def print_boxed_title(title, width=50, color=Colors.CYAN):
     """Print a boxed title with ASCII borders."""
-    border = f"{Colors.BOLD}{color}{'+' + '-' * (width - 2) + '+'}{Colors.RESET}"
+    c = _palette()
+    color = color if c is Colors else ''
+    border = f"{c.BOLD}{color}{'+' + '-' * (width - 2) + '+'}{c.RESET}"
     title_padding = (width - len(title) - 4) // 2
     extra_space = (width - len(title) - 4) % 2
     title_line = (
-        f"{Colors.BOLD}{color}|{Colors.RESET}"
-        f"{' ' * title_padding}{Colors.BOLD}{title}{Colors.RESET}"
+        f"{c.BOLD}{color}|{c.RESET}"
+        f"{' ' * title_padding}{c.BOLD}{title}{c.RESET}"
         f"{' ' * (title_padding + extra_space)}"
-        f"{Colors.BOLD}{color}|{Colors.RESET}"
+        f"{c.BOLD}{color}|{c.RESET}"
     )
     print(f"\n{border}")
     print(title_line)
@@ -87,15 +151,16 @@ def print_banner():
 
 def loading_animation(text, duration=1.5):
     """Display loading animation."""
-    if _output_hook is not None:
-        return  # GUI shows its own busy indicator
+    if _output_hook is not None or _fast_mode:
+        return  # GUI shows its own busy indicator; fast CLI skips the delay
     frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
     if (sys.stdout.encoding or '').lower().replace('-', '') != 'utf8':
         frames = ['|', '/', '-', '\\']
+    c = _palette()
     end_time = time.time() + duration
     i = 0
     while time.time() < end_time:
-        sys.stdout.write(f"\r{Colors.CYAN}{frames[i % len(frames)]}{Colors.RESET} {text}")
+        sys.stdout.write(f"\r{c.CYAN}{frames[i % len(frames)]}{c.RESET} {text}")
         sys.stdout.flush()
         time.sleep(0.1)
         i += 1

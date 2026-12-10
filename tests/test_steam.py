@@ -150,9 +150,13 @@ class TestCustomSteamSetup:
         monkeypatch.setattr(steam, "fetch_steam_app_info", lambda appid: {
             "name": "EA SPORTS FC™ 27", "installdir": "EA SPORTS FC 27",
             "executable": "fc27.exe", "depot_id": None})
-        answers = iter(["4080220", "EA SPORTS FC 27", r"..\EA SPORTS FC 27\fc27.exe", "", ""])
+        answers = iter([
+            "4080220",
+            "e", "EA SPORTS FC 27", r"..\EA SPORTS FC 27\fc27.exe", "",
+            "l",
+            "b",
+        ])
         monkeypatch.setattr("builtins.input", lambda *a: next(answers))
-        monkeypatch.setattr(steam, "ask_confirm", lambda: True)
         monkeypatch.setattr(steam, "loading_animation", lambda *a: None)
         launched = []
 
@@ -163,6 +167,7 @@ class TestCustomSteamSetup:
 
             def launch_executable(self, path):
                 launched.append(path)
+                return object()
 
         steam.steam_quest_mode(Placeholder())
         expected = tmp_path / "steamapps/common/EA SPORTS FC 27/fc27.exe"
