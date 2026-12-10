@@ -1,7 +1,17 @@
 @echo off
-rem Builds dist\orbifier.exe with PyInstaller using orbifier.spec.
+rem Builds dist\orbifier.exe (GUI + CLI, orbifier.spec) and
+rem dist\orbifier-cli.exe (terminal only, orbifier-cli.spec) with PyInstaller.
+rem Usage: build.bat [gui^|cli]   (no argument builds both)
 setlocal
 cd /d "%~dp0"
+
+set "TARGETS=orbifier orbifier-cli"
+if /i "%~1"=="gui" set "TARGETS=orbifier"
+if /i "%~1"=="cli" set "TARGETS=orbifier-cli"
+if not "%~1"=="" if /i not "%~1"=="gui" if /i not "%~1"=="cli" (
+    echo Usage: build.bat [gui^|cli]   ^(no argument builds both^)
+    exit /b 1
+)
 
 set "PY="
 py -3 --version >nul 2>&1 && set "PY=py -3"
@@ -27,16 +37,21 @@ if not exist ".venv\.deps-installed" (
 echo Installing PyInstaller ...
 ".venv\Scripts\python.exe" -m pip install --quiet --disable-pip-version-check pyinstaller || goto :fail
 
-echo Building ...
-".venv\Scripts\python.exe" -m PyInstaller --noconfirm orbifier.spec || goto :fail
+for %%T in (%TARGETS%) do (
+    echo Building %%T.exe ...
+    ".venv\Scripts\python.exe" -m PyInstaller --noconfirm %%T.spec || goto :fail
+)
 
-if not exist "dist\orbifier.exe" (
-    echo [ERROR] Build finished but dist\orbifier.exe was not found.
-    goto :fail
+for %%T in (%TARGETS%) do (
+    if not exist "dist\%%T.exe" (
+        echo [ERROR] Build finished but dist\%%T.exe was not found.
+        goto :fail
+    )
 )
 
 echo.
-echo Build complete: %CD%\dist\orbifier.exe
+echo Build complete:
+for %%T in (%TARGETS%) do echo   %CD%\dist\%%T.exe
 exit /b 0
 
 :fail

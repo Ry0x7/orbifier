@@ -25,9 +25,11 @@ jobs:
           pip install -r requirements.txt
           pip install pyinstaller
 
-      - name: Build executable
-        run: |
-          pyinstaller --noconfirm orbifier.spec
+      - name: Build orbifier.exe (GUI + CLI)
+        run: pyinstaller --noconfirm orbifier.spec
+
+      - name: Build orbifier-cli.exe (terminal only)
+        run: pyinstaller --noconfirm orbifier-cli.spec
 
       - name: Get tag name
         id: tag
@@ -43,12 +45,16 @@ jobs:
             ## Orbifier ${{ steps.tag.outputs.TAG_NAME }}
 
             ### Download
-            Download `orbifier.exe` below and run it. No Python required!
+            No Python required! Pick one:
+            - `orbifier.exe`: desktop GUI, plus the CLI via `orbifier.exe --cli` or any subcommand.
+            - `orbifier-cli.exe`: lightweight terminal-only CLI (no GUI/Tk) for PowerShell, cmd, Windows Terminal or SSH.
 
             ### What's new
             See the [commit log](https://github.com/${{ github.repository }}/commits/${{ steps.tag.outputs.TAG_NAME }}) for details.
 
             ⚠️ EDUCATIONAL USE ONLY — USE AT YOUR OWN RISK. Faking game activity may violate Discord's ToS. See the Legal section of the README.
-          files: dist/orbifier.exe
+          files: |
+            dist/orbifier.exe
+            dist/orbifier-cli.exe
           draft: false
           prerelease: false

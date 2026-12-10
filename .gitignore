@@ -33,6 +33,7 @@ MANIFEST
 *.manifest
 *.spec
 !orbifier.spec
+!orbifier-cli.spec
 
 # Installer logs
 pip-log.txt
