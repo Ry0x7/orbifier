@@ -238,7 +238,7 @@ CLI honor `QUEST_MINUTES`, `AUTO_CLOSE`, `AUTO_CLEAN`, `CLOSE_QUESTS_ON_EXIT`,
 
 | Key | Default | Meaning |
 |---|---|---|
-| `VERSION` | `"1.7.1"` | Version shown in the window and used by the update check. |
+| `VERSION` | `"1.8.0"` | Version shown in the window and used by the update check. |
 | `DEVELOPER` | `"Ry0x7"` | Name shown in the status bar. |
 | `GITHUB_REPO_OWNER` | `"Ry0x7"` | Owner of the repo the exe checks for updates. |
 | `GITHUB_REPO_NAME` | `"orbifier"` | Repo the exe checks for updates. |
