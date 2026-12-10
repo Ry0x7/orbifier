@@ -29,8 +29,8 @@ It is an **educational project** based on Strykey's [orbshacker](https://github.
 | **Home**: the six-button main menu, SETTINGS and TRAY, and a live strip of active quests. | **Quest Board**: active quests grouped by campaign, with region filters, quest details, and one-click desktop or Steam launches. |
 | ![Game Database](docs/screenshot-database.png) | ![Steam Quest](docs/screenshot-steam.png) |
 | **Game Database**: search Discord's official game list, choose the output folder, set the timer, and launch or delete the game file. | **Steam Quest**: search the Steam store, choose the install folder and manifest mode, then create and launch the game file. |
-| ![Active quests](docs/screenshot-active.png) | |
-| **Active quests**: multi-quest tracking with live block progress, countdowns, and STOP / STOP ALL controls. | |
+| ![Active quests](docs/screenshot-active.png) | ![Console menu (CLI)](docs/screenshot-cli.png) |
+| **Active quests**: multi-quest tracking with live block progress, countdowns, and STOP / STOP ALL controls. | **Console mode (`--cli`)**: full terminal menu for Game Database, Quest Board, Manual EXE, and Steam Quest without opening the GUI window. |
 
 The **Quest Board** screen is reachable from the **QUEST BOARD** button. It lists active
 quests across regions and can launch a quest's desktop game file or Steam setup directly.
@@ -167,6 +167,31 @@ library's `common` directory are preserved. The SETTINGS auto-clean and close-on
 options do not remove an appmanifest created there; use the **DELETE** button on
 **STEAM QUEST** for that. The console Quest Board is different: its tracked launches
 remove the manifest when session cleanup runs.
+
+## Console mode (`--cli`)
+
+Prefer a terminal workflow or running over a lightweight shell? Start Orbifier with `--cli`:
+
+```bat
+orbifier.exe --cli
+```
+
+From source:
+
+```bat
+run.bat --cli
+```
+
+The console menu uses the same game database, Quest Board launch core, Steam manifest writer, and timer keep-alive window as the GUI:
+
+| Option | What it does |
+|---|---|
+| `1. Game Database` | Search Discord's detectable game list, pick an optional output folder, and launch or delete the game file. |
+| `2. Quest Board` | Browse active quests, filter by region, name, or desktop-only, and launch via `[d]` Desktop or `[s]` Steam. |
+| `3. Manual EXE` | Enter any executable name directly, choose an output folder, and launch or delete it. |
+| `4. Steam Quest` | Search Steam by name or numeric app ID, override install folder or executable if needed, choose installed/legacy manifest mode, and create & launch (or delete). |
+| `5. Credits` | View project credits, data sources, and tips. |
+| `6. Exit` | Close the menu and apply session cleanup (`CLOSE_QUESTS_ON_EXIT` and `AUTO_CLEAN`) to tracked Quest Board launches. |
 
 ## Settings
 
