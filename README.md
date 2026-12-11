@@ -262,6 +262,15 @@ CLI honor `QUEST_MINUTES`, `SELF_DESTRUCT_DELAY`, `AUTO_CLOSE`, `AUTO_CLEAN`,
 | `OUTPUT_DIR` | `""` | Default output folder for GUI and CLI; blank uses `Desktop\<FAKE_EXE_DIR>`. |
 | `CHECK_UPDATES` | `True` | Check for updates at startup in the GUI and CLI. |
 
+### Versioning
+
+Releases are tagged `vMAJOR.MINOR.PATCH` and classified by what changes for the user:
+**patch** for fixes with no new capability (e.g. `1.7.1`), **minor** for any new
+user-visible feature, however small (e.g. the self-destruct-delay setting in `1.9.0`),
+**major** for breaking changes. Documentation-only and test-only commits never bump the
+version. The version lives in `settings.py`, the fallback in `orbifier/config.py`, and the
+table above; a consistency test keeps the three aligned.
+
 ## Build it yourself
 
 - `build.bat` creates a `.venv`, installs PyInstaller and builds `dist\orbifier.exe` and
