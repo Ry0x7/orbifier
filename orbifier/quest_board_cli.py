@@ -237,6 +237,7 @@ def _register_store_launch(session_store, faker, result, *, cleanup_root: Path |
         cleanup_files=helpers,
         cleanup_extra=extra,
         kind=result.kind,
+        self_destruct_delay_s=getattr(result, "self_destruct_delay_s", 0.0),
     )
     return rec.id
 

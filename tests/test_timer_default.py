@@ -40,6 +40,9 @@ def test_launch_uses_configured_timer_default(tmp_path, monkeypatch):
 
     default_proc = faker.GameFaker().launch_executable(exe, grace_s=0)
     assert default_proc.args[default_proc.args.index("--duration") + 1] == "900"
+    # The clean 15m duration rides alongside the 15s self-destruct delay.
+    assert default_proc.args[
+        default_proc.args.index("--self-destruct-delay") + 1] == "15"
 
     monkeypatch.setattr(config, "QUEST_MINUTES", 25)
     proc = faker.GameFaker().launch_executable(exe, grace_s=0)

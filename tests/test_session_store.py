@@ -89,6 +89,24 @@ def test_active_quest_record_status_remaining_and_roundtrip():
     assert restored == rec
 
 
+def test_record_self_destruct_delay_grace_and_legacy_default():
+    rec = ActiveQuestRecord(
+        id=2, name="Beta", exe_name="beta.exe", exe_path="C:/Games/beta.exe",
+        pid=99, started=1000.0, duration_s=900.0, auto_close=True,
+        control_file="C:/ctrl/2.json", self_destruct_delay_s=15.0,
+    )
+    # Quest countdown ends at 1900; self-destruct is 15s later.
+    assert rec.remaining(1900.0) == 0.0
+    assert rec.effective_remaining(1900.0) == 15.0
+    assert rec.status(alive=True, now=1900.0) == RUNNING
+    assert rec.status(alive=True, now=1915.0) == DONE
+    assert ActiveQuestRecord.from_dict(rec.to_dict()) == rec
+
+    legacy = rec.to_dict()
+    legacy.pop("self_destruct_delay_s")
+    assert ActiveQuestRecord.from_dict(legacy).self_destruct_delay_s == 0.0
+
+
 def test_register_list_active_and_dead_pruning_with_auto_clean(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "AUTO_CLEAN", True)
     clock = FakeClock()
@@ -121,6 +139,7 @@ def test_register_list_active_and_dead_pruning_with_auto_clean(tmp_path, monkeyp
     assert (r1.id, r2.id) == (1, 2)
     assert json.loads(cf1.read_text(encoding="utf-8")) == {
         "duration_s": 900.0, "started": clock.now, "auto_close": True, "stop": False,
+        "self_destruct_delay_s": 15.0,
     }
 
     # Simulate PID 101 dying externally; inspect without pruning first
@@ -240,6 +259,7 @@ def test_update_timer_exact_delta_toggle_and_all(tmp_path):
     assert updated[0].remaining(clock.now) == pytest.approx(1200.0)
     assert json.loads(cf1.read_text(encoding="utf-8")) == {
         "duration_s": 1320.0, "started": 1000.0, "auto_close": True, "stop": False,
+        "self_destruct_delay_s": 15.0,
     }
 
     # +5 minutes delta by substring match

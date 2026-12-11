@@ -44,6 +44,9 @@ class Quest:
     cleanup_extra: tuple[Path, ...] = ()
     control_file: Path | None = None
     wall_started: float | None = None
+    # Extra seconds after the quest countdown (duration) reaches zero before
+    # auto-close self-destructs the process. 0 = destruct at 00:00.
+    self_destruct_delay_s: float = 0.0
 
 
 def write_control_file(
@@ -53,6 +56,7 @@ def write_control_file(
     started: float,
     auto_close: bool,
     stop: bool = False,
+    self_destruct_delay_s: float = 0.0,
 ) -> Path:
     """Atomically write the shared timer control JSON payload to *path*."""
     payload = {
@@ -60,6 +64,7 @@ def write_control_file(
         "started": float(started),
         "auto_close": bool(auto_close),
         "stop": bool(stop),
+        "self_destruct_delay_s": float(self_destruct_delay_s),
     }
     return atomic_write_json(Path(path), payload)
 
@@ -191,6 +196,7 @@ class QuestTracker:
         cleanup_extra: tuple[Path, ...] = (),
         control_file: Path | None = None,
         wall_started: float | None = None,
+        self_destruct_delay_s: float | None = None,
     ) -> Quest:
         dur = float(duration_s) if duration_s is not None else self.duration
         cf = Path(control_file) if control_file is not None else None
@@ -212,6 +218,7 @@ class QuestTracker:
             cleanup_extra,
             cf,
             ws,
+            float(self_destruct_delay_s) if self_destruct_delay_s is not None else 0.0,
         )
         self._next_id += 1
         self.quests.append(quest)
@@ -230,6 +237,7 @@ class QuestTracker:
             started=quest.wall_started,
             auto_close=quest.auto_close,
             stop=stop,
+            self_destruct_delay_s=quest.self_destruct_delay_s,
         )
 
     def set_remaining(
@@ -275,7 +283,13 @@ class QuestTracker:
         return next((q for q in self.quests if q.qid == qid), None)
 
     def remaining(self, quest: Quest) -> float:
+        """Quest countdown left (clamped at 0.0); excludes the destruct delay."""
         return max(0.0, quest.duration - (self._clock() - quest.started))
+
+    def effective_remaining(self, quest: Quest) -> float:
+        """Seconds until self-destruct (quest time plus the delay, if armed)."""
+        delay = quest.self_destruct_delay_s if quest.auto_close else 0.0
+        return max(0.0, quest.duration + delay - (self._clock() - quest.started))
 
     def fraction_left(self, quest: Quest) -> float:
         """1.0 at launch, 0.0 when the quest timer has elapsed."""
@@ -286,7 +300,7 @@ class QuestTracker:
     def status(self, quest: Quest) -> str:
         if quest.proc.poll() is not None:
             return STOPPED
-        if self.remaining(quest) <= 0:
+        if self.effective_remaining(quest) <= 0:
             return DONE
         return RUNNING
 

@@ -209,6 +209,14 @@ orbifier-cli config reset
 toggles auto-close. `active` and `stop` see quests started by earlier `orbifier-cli`
 invocations through a persistent session registry.
 
+The countdown itself is always the clean quest time. Separately, when auto-close is on,
+the process self-destructs `SELF_DESTRUCT_DELAY` seconds **after** the countdown reaches
+00:00 (default 15s), so a 15-minute quest lives 15m15s without anyone typing `15.25`
+minutes. Set it in GUI **SETTINGS** ("SELF-DESTRUCT DELAY (SEC)"), in `settings.py`, or with
+`orbifier-cli config set self-destruct-delay 15` (`15s` works too). `0` self-destructs right
+at 00:00 (plus the timer window's legacy 2s close grace); the delay only applies while
+auto-close is on, and a live `timer` change keeps the delay the quest launched with.
+
 **Interactive CLI** (`orbifier-cli` or `orbifier --cli` with no subcommand): databases are
 loaded lazily and cached, the Quest Board shows instantly with inline shortcuts, and the menu
 also offers Active Quests with a live Timer manager and persistent Settings.
@@ -225,20 +233,20 @@ also offers Active Quests with a live Timer manager and persistent Settings.
 
 ## Settings
 
-Open **SETTINGS** from the home screen to edit the timer, auto-close,
+Open **SETTINGS** from the home screen to edit the timer, self-destruct delay, auto-close,
 auto-clean, close-on-exit, output-folder, and update-check defaults. Changes are
 saved to `%APPDATA%\Orbifier\settings.json` (or `~/.orbifier/settings.json`) and
 override `settings.py`; the bundled `settings.py` remains the fallback.
 **RESET** deletes the JSON file and restores the built-in defaults from `settings.py`
 (the shipped defaults unless you edited that file). External edits to `settings.py`
 are picked up on the next launch when no JSON override exists. Both the GUI and
-CLI honor `QUEST_MINUTES`, `AUTO_CLOSE`, `AUTO_CLEAN`, `CLOSE_QUESTS_ON_EXIT`,
-`OUTPUT_DIR`, and `CHECK_UPDATES`. Change settings from the CLI with
+CLI honor `QUEST_MINUTES`, `SELF_DESTRUCT_DELAY`, `AUTO_CLOSE`, `AUTO_CLEAN`,
+`CLOSE_QUESTS_ON_EXIT`, `OUTPUT_DIR`, and `CHECK_UPDATES`. Change settings from the CLI with
 `orbifier-cli config set <key> <value>` (or from the interactive CLI's Settings menu).
 
 | Key | Default | Meaning |
 |---|---|---|
-| `VERSION` | `"1.8.0"` | Version shown in the window and used by the update check. |
+| `VERSION` | `"1.9.0"` | Version shown in the window and used by the update check. |
 | `DEVELOPER` | `"Ry0x7"` | Name shown in the status bar. |
 | `GITHUB_REPO_OWNER` | `"Ry0x7"` | Owner of the repo the exe checks for updates. |
 | `GITHUB_REPO_NAME` | `"orbifier"` | Repo the exe checks for updates. |
@@ -247,6 +255,7 @@ CLI honor `QUEST_MINUTES`, `AUTO_CLOSE`, `AUTO_CLEAN`, `CLOSE_QUESTS_ON_EXIT`,
 | `SLEEP_LONG` | `2.0` | Long pause (seconds) in the console menu. |
 | `MAX_SEARCH_RESULTS` | `50` | Maximum games listed per database search. |
 | `QUEST_MINUTES` | `15` | Default length of the ACTIVE QUESTS countdown per game. Quest Board quests use the quest's target play duration when available and fall back to this. |
+| `SELF_DESTRUCT_DELAY` | `15` | Extra seconds after the countdown reaches 00:00 before auto-close self-destructs the process (0–3600). Only applies while `AUTO_CLOSE` is on; the displayed countdown stays clean (a 15m quest destructs at 15m15s by default instead of needing `15.25` minutes). |
 | `AUTO_CLOSE` | `True` | Automatically close the game process when the timer completes. |
 | `AUTO_CLEAN` | `True` | Remove the game file and owned helper files after any stop (STOP, timer end, external close, or app exit when close-on-exit is on). |
 | `CLOSE_QUESTS_ON_EXIT` | `True` | Stop active quests when Orbifier closes. |

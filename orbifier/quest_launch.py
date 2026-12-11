@@ -37,6 +37,7 @@ class LaunchResult:
     steam_app_id: int | None = None
     control_file: Path | None = None
     started: float | None = None
+    self_destruct_delay_s: float = 0.0
 
 
 def register_launched(
@@ -51,6 +52,7 @@ def register_launched(
     cleanup_extra: tuple[Path, ...] = (),
     control_file: Path | None = None,
     wall_started: float | None = None,
+    self_destruct_delay_s: float | None = None,
 ):
     """Add a started game process to *tracker*; return the Quest or None."""
     if tracker is None or not proc:
@@ -72,6 +74,11 @@ def register_launched(
         # and their helpers must survive this cleanup.
         cleanup_files=tuple(faker.owned_helpers(parent)),
         cleanup_extra=cleanup_extra,
+        self_destruct_delay_s=(
+            config.self_destruct_delay_s()
+            if self_destruct_delay_s is None
+            else float(self_destruct_delay_s)
+        ),
         **extra_kwargs,
     )
 
@@ -191,6 +198,7 @@ def launch_desktop(
         raise QuestLaunchError(str(e)) from e
 
     mins, close, duration_s = _bounds(minutes, auto_close, quest=quest)
+    delay_s = config.self_destruct_delay_s()
     start_time = time.time()
     cf = Path(control_file) if control_file is not None else None
     path = faker.create_fake_game(exe_name, output_dir=output_dir)
@@ -202,6 +210,7 @@ def launch_desktop(
         "start_time": start_time,
         "auto_close": close,
         "announce": False,
+        "self_destruct_delay_s": delay_s,
     }
     if cf is not None:
         launch_kwargs["control_file"] = cf
@@ -222,6 +231,7 @@ def launch_desktop(
         auto_close=close,
         control_file=cf,
         started=start_time,
+        self_destruct_delay_s=delay_s,
     )
     reg_kwargs = {"control_file": cf, "wall_started": start_time} if cf is not None else {}
     register_launched(
@@ -229,6 +239,7 @@ def launch_desktop(
         duration_s=duration_s,
         auto_close=close,
         cleanup_root=_desktop_cleanup_root(faker, output_dir),
+        self_destruct_delay_s=delay_s,
         **reg_kwargs,
     )
     return result
@@ -300,6 +311,7 @@ def launch_steam(
         raise QuestLaunchError("Could not create the game file.")
 
     mins, close, duration_s = _bounds(minutes, auto_close, quest=quest)
+    delay_s = config.self_destruct_delay_s()
     start_time = time.time()
     cf = Path(control_file) if control_file is not None else None
     launch_kwargs = {
@@ -307,6 +319,7 @@ def launch_steam(
         "start_time": start_time,
         "auto_close": close,
         "announce": False,
+        "self_destruct_delay_s": delay_s,
     }
     if cf is not None:
         launch_kwargs["control_file"] = cf
@@ -333,6 +346,7 @@ def launch_steam(
         steam_app_id=appid,
         control_file=cf,
         started=start_time,
+        self_destruct_delay_s=delay_s,
     )
     reg_kwargs = {"control_file": cf, "wall_started": start_time} if cf is not None else {}
     register_launched(
@@ -341,6 +355,7 @@ def launch_steam(
         auto_close=close,
         cleanup_root=steam.steamapps_path(steam_path) / "common",
         cleanup_extra=(manifest,) if cleanup_manifest else (),
+        self_destruct_delay_s=delay_s,
         **reg_kwargs,
     )
     return result

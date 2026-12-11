@@ -472,13 +472,14 @@ def stop_pid(
     if control_file is not None:
         cf = Path(control_file)
         if cf.exists():
-            duration_s, started, auto_close = 0.0, 0.0, True
+            duration_s, started, auto_close, delay_s = 0.0, 0.0, True, 0.0
             try:
                 raw = json.loads(cf.read_text(encoding="utf-8"))
                 if isinstance(raw, dict):
                     duration_s = float(raw.get("duration_s", 0.0))
                     started = float(raw.get("started", 0.0))
                     auto_close = bool(raw.get("auto_close", True))
+                    delay_s = float(raw.get("self_destruct_delay_s", 0.0) or 0.0)
             except (OSError, ValueError, TypeError):
                 pass
             try:
@@ -488,6 +489,7 @@ def stop_pid(
                     started=started,
                     auto_close=auto_close,
                     stop=True,
+                    self_destruct_delay_s=delay_s,
                 )
             except OSError:
                 pass
@@ -544,17 +546,26 @@ class ActiveQuestRecord:
     kind: str = "desktop"
     process_create_time: int | None = None
     process_image: str | None = None
+    # Seconds after the quest countdown reaches zero before auto-close
+    # self-destructs. Records written before this setting existed read as 0.
+    self_destruct_delay_s: float = 0.0
 
     def remaining(self, now: float | None = None) -> float:
-        """Seconds left on the countdown (clamped at 0.0)."""
+        """Seconds left on the quest countdown (clamped at 0.0)."""
         current = time.time() if now is None else float(now)
         return max(0.0, self.duration_s - (current - self.started))
+
+    def effective_remaining(self, now: float | None = None) -> float:
+        """Seconds until self-destruct (quest time plus delay, if armed)."""
+        current = time.time() if now is None else float(now)
+        delay = self.self_destruct_delay_s if self.auto_close else 0.0
+        return max(0.0, self.duration_s + delay - (current - self.started))
 
     def status(self, alive: bool = True, now: float | None = None) -> str:
         """Return RUNNING, DONE, or STOPPED."""
         if not alive:
             return STOPPED
-        if self.remaining(now) <= 0:
+        if self.effective_remaining(now) <= 0:
             return DONE
         return RUNNING
 
@@ -573,6 +584,7 @@ class ActiveQuestRecord:
             "cleanup_files": list(self.cleanup_files),
             "cleanup_extra": list(self.cleanup_extra),
             "kind": self.kind,
+            "self_destruct_delay_s": float(self.self_destruct_delay_s),
         }
         if self.process_create_time is not None:
             data["process_create_time"] = self.process_create_time
@@ -620,6 +632,14 @@ class ActiveQuestRecord:
             process_create_time = raw_ct
         raw_img = data.get("process_image")
         process_image = str(raw_img) if raw_img else None
+        raw_delay = data.get("self_destruct_delay_s", 0.0)
+        if (
+            isinstance(raw_delay, bool)
+            or not isinstance(raw_delay, (int, float))
+            or not math.isfinite(raw_delay)
+            or raw_delay < 0
+        ):
+            raise ValueError("Invalid record self_destruct_delay_s.")
         return cls(
             id=rec_id,
             name=str(data.get("name") or exe_name),
@@ -636,6 +656,7 @@ class ActiveQuestRecord:
             kind=str(data.get("kind") or "desktop"),
             process_create_time=process_create_time,
             process_image=process_image,
+            self_destruct_delay_s=float(raw_delay),
         )
 
 
@@ -792,6 +813,7 @@ class SessionStore:
         kind: str = "desktop",
         process_create_time: int | None = None,
         process_image: str | None = None,
+        self_destruct_delay_s: float | None = None,
     ) -> ActiveQuestRecord:
         """Prune dead quests, allocate an ID, write control JSON, and persist."""
         pid_int = int(pid)
@@ -834,6 +856,11 @@ class SessionStore:
                 kind=str(kind or "desktop"),
                 process_create_time=process_create_time,
                 process_image=process_image,
+                self_destruct_delay_s=(
+                    config.self_destruct_delay_s()
+                    if self_destruct_delay_s is None
+                    else max(0.0, float(self_destruct_delay_s))
+                ),
             )
             write_control_file(
                 cf_p,
@@ -841,6 +868,7 @@ class SessionStore:
                 started=record.started,
                 auto_close=record.auto_close,
                 stop=False,
+                self_destruct_delay_s=record.self_destruct_delay_s,
             )
             live.append(record)
             self.save(live)
@@ -931,6 +959,7 @@ class SessionStore:
                         started=rec.started,
                         auto_close=rec.auto_close,
                         stop=False,
+                        self_destruct_delay_s=rec.self_destruct_delay_s,
                     )
             self.save(live)
             return matches

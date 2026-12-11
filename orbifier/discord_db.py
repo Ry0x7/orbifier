@@ -401,6 +401,7 @@ def database_mode(
                 auto_close=close,
                 cleanup_root=cleanup_root,
                 cleanup_files=helpers,
+                self_destruct_delay_s=config.self_destruct_delay_s(),
                 **extra_kw,
             )
 

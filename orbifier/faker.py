@@ -25,6 +25,7 @@ from .ui import (
 # Timer code embedded for source mode – written as a standalone .pyw file
 # so that the renamed pythonw.exe can run it without any package dependency.
 _TIMER_PYW_CODE = '''# Orbifier fake game process: countdown timer window for Discord detection.
+import math
 import os
 import sys
 import time
@@ -41,12 +42,16 @@ DONE_COLOR    = "#ff6b8b"
 DEFAULT_MINS  = 15
 
 class TimerApp:
-    def __init__(self, root, name="", duration_s=DEFAULT_MINS * 60, started=None, auto_close=True):
+    def __init__(self, root, name="", duration_s=DEFAULT_MINS * 60, started=None, auto_close=True, self_destruct_delay_s=0.0):
         self.root = root
         self.name = name or self._detect_name()
         self.duration_s = float(duration_s)
         self.started = float(started) if started is not None else time.time()
         self.auto_close = auto_close
+        try:
+            self.self_destruct_delay_s = max(0.0, float(self_destruct_delay_s))
+        except (TypeError, ValueError):
+            self.self_destruct_delay_s = 0.0
         self.tray = None
         self._saved_geometry = None
 
@@ -138,11 +143,18 @@ class TimerApp:
             self.root.after(1000, self._tick)
         else:
             self.timer_label.config(fg=DONE_COLOR)
-            if self.auto_close:
+            if not self.auto_close:
+                self.status_label.config(text="✓ Quest time complete (keep open if needed)", fg=ACCENT_COLOR)
+            elif self.self_destruct_delay_s > 0:
+                eff = self.duration_s + self.self_destruct_delay_s - elapsed
+                if eff > 0:
+                    self.status_label.config(text=f"✓ Quest complete! Self-destruct in {math.ceil(eff)}s...", fg=ACCENT_COLOR)
+                    self.root.after(int(min(1000, max(50, eff * 1000))), self._tick)
+                else:
+                    self.stop_and_exit()
+            else:
                 self.status_label.config(text="✓ Quest complete! Auto-closing in 2s...", fg=ACCENT_COLOR)
                 self.root.after(2000, self.stop_and_exit)
-            else:
-                self.status_label.config(text="✓ Quest time complete (keep open if needed)", fg=ACCENT_COLOR)
 
     def hide_to_tray(self):
         if sys.platform != "win32":
@@ -193,6 +205,7 @@ name = ""
 duration_s = float(DEFAULT_MINS * 60)
 started = None
 auto_close = True
+self_destruct_delay_s = 0.0
 
 for i, arg in enumerate(sys.argv):
     if arg == "--name" and i + 1 < len(sys.argv):
@@ -209,9 +222,14 @@ for i, arg in enumerate(sys.argv):
             pass
     elif arg == "--auto-close" and i + 1 < len(sys.argv):
         auto_close = sys.argv[i + 1] in ("1", "true", "True")
+    elif arg == "--self-destruct-delay" and i + 1 < len(sys.argv):
+        try:
+            self_destruct_delay_s = max(0.0, float(sys.argv[i + 1]))
+        except ValueError:
+            pass
 
 root = tk.Tk()
-TimerApp(root, name=name, duration_s=duration_s, started=started, auto_close=auto_close)
+TimerApp(root, name=name, duration_s=duration_s, started=started, auto_close=auto_close, self_destruct_delay_s=self_destruct_delay_s)
 root.mainloop()
 '''
 
@@ -822,11 +840,15 @@ class GameFaker:
         headless: bool | None = None,
         control_file: Path | None = None,
         grace_s: float | None = None,
+        self_destruct_delay_s: float | None = None,
     ) -> "subprocess.Popen | None":
         """Launch the fake game process in background.
 
         Returns the Popen object (truthy) on success, or None on failure.
         When *announce* is false, the caller reports the launch itself.
+        ``duration_s`` is the clean quest time; *self_destruct_delay_s*
+        (default: the SELF_DESTRUCT_DELAY setting) is how long the process
+        stays alive after the countdown reaches 00:00 before destructing.
         """
         use_headless = self.headless if headless is None else bool(headless)
         if duration_s is None:
@@ -842,6 +864,14 @@ class GameFaker:
             close_flag = "1" if auto_close else "0"
             dur = float(duration_s)
             dur_str = str(int(dur)) if dur.is_integer() else str(dur)
+            if self_destruct_delay_s is None:
+                delay = config.self_destruct_delay_s()
+            else:
+                try:
+                    delay = max(0.0, float(self_destruct_delay_s))
+                except (TypeError, ValueError):
+                    delay = 0.0
+            delay_str = str(int(delay)) if float(delay).is_integer() else str(delay)
             start_str = str(start_time)
 
             if self._frozen:
@@ -852,6 +882,7 @@ class GameFaker:
                     "--duration", dur_str,
                     "--started", start_str,
                     "--auto-close", close_flag,
+                    "--self-destruct-delay", delay_str,
                 ]
             else:
                 script_name = HEADLESS_TIMER_SCRIPT if use_headless else TIMER_SCRIPT
@@ -863,6 +894,7 @@ class GameFaker:
                     "--duration", dur_str,
                     "--started", start_str,
                     "--auto-close", close_flag,
+                    "--self-destruct-delay", delay_str,
                 ]
             if control_file is not None:
                 args.extend(["--control-file", str(control_file)])

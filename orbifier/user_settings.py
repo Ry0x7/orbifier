@@ -11,12 +11,13 @@ import math
 import os
 from pathlib import Path
 
-SETTINGS_KEYS = ("QUEST_MINUTES", "AUTO_CLOSE", "AUTO_CLEAN",
+SETTINGS_KEYS = ("QUEST_MINUTES", "SELF_DESTRUCT_DELAY", "AUTO_CLOSE", "AUTO_CLEAN",
                  "CLOSE_QUESTS_ON_EXIT", "OUTPUT_DIR", "CHECK_UPDATES")
 
 BOOLEAN_KEYS = ("AUTO_CLOSE", "AUTO_CLEAN", "CLOSE_QUESTS_ON_EXIT", "CHECK_UPDATES")
 
 MINUTES_MESSAGE = "QUEST_MINUTES must be between 1 and 1440 minutes."
+DELAY_MESSAGE = "SELF_DESTRUCT_DELAY must be between 0 and 3600 seconds."
 
 
 class SettingsError(ValueError):
@@ -67,6 +68,16 @@ def validate(values: dict) -> dict:
             if not math.isfinite(minutes) or not 1 <= minutes <= 1440:
                 raise SettingsError(MINUTES_MESSAGE)
             valid[key] = minutes
+        elif key == "SELF_DESTRUCT_DELAY":
+            if isinstance(value, bool):
+                raise SettingsError(DELAY_MESSAGE)
+            try:
+                delay = float(value)
+            except (TypeError, ValueError):
+                raise SettingsError(DELAY_MESSAGE) from None
+            if not math.isfinite(delay) or not 0 <= delay <= 3600:
+                raise SettingsError(DELAY_MESSAGE)
+            valid[key] = int(delay) if delay.is_integer() else delay
         elif key in BOOLEAN_KEYS:
             if not isinstance(value, bool):
                 raise SettingsError(f"{key} must be true or false.")

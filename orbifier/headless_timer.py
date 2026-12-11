@@ -16,7 +16,10 @@ it through run_headless_timer() (``--headless-timer``). Both execute the same
 code, so the two paths cannot drift apart.
 
 Live control file (JSON, replaced atomically by the launcher):
-    {"duration_s": float, "started": float, "auto_close": bool, "stop": bool}
+    {"duration_s": float, "started": float, "auto_close": bool, "stop": bool,
+     "self_destruct_delay_s": float}
+``duration_s`` is the clean quest time; with auto-close on, the process
+exits ``self_destruct_delay_s`` seconds after it elapses.
 """
 
 HEADLESS_TIMER_PYW_CODE = r'''# Orbifier headless fake game process: off-screen keep-alive window for Discord.
@@ -57,11 +60,13 @@ def _as_bool(value, default):
     return default
 
 
-def write_control_state(path, *, duration_s, started, auto_close, stop=False):
+def write_control_state(path, *, duration_s, started, auto_close, stop=False,
+                        self_destruct_delay_s=0.0):
     """Atomically replace the control file a running keep-alive watches."""
     path = Path(path)
     state = {"duration_s": float(duration_s), "started": float(started),
-             "auto_close": bool(auto_close), "stop": bool(stop)}
+             "auto_close": bool(auto_close), "stop": bool(stop),
+             "self_destruct_delay_s": float(self_destruct_delay_s)}
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
     try:
@@ -94,7 +99,7 @@ def read_control_state(path):
     if not isinstance(data, dict):
         return None
     state = {}
-    for key in ("duration_s", "started"):
+    for key in ("duration_s", "started", "self_destruct_delay_s"):
         value = _as_float(data.get(key), None)
         if value is not None:
             state[key] = value
@@ -109,7 +114,7 @@ def parse_args(argv=None):
     """Launch settings from *argv* (default: sys.argv[1:]); unknown flags are ignored."""
     args = list(sys.argv[1:] if argv is None else argv)
     settings = {"name": "", "duration_s": DEFAULT_MINS * 60.0, "started": None,
-                "auto_close": True, "control_file": None}
+                "auto_close": True, "control_file": None, "self_destruct_delay_s": 0.0}
     i = 0
     while i < len(args):
         flag = args[i]
@@ -141,6 +146,10 @@ def parse_args(argv=None):
                 settings["control_file"] = value
                 i += 2
                 continue
+            if flag == "--self-destruct-delay":
+                settings["self_destruct_delay_s"] = _as_float(value, 0.0)
+                i += 2
+                continue
         i += 1
     if not settings["name"]:
         for candidate in (sys.argv[0] if sys.argv else "", sys.executable):
@@ -162,7 +171,8 @@ def make_next_wait(settings):
     a missing or half-written file keeps the last good state.
     """
     state = {"duration_s": settings["duration_s"], "started": settings["started"],
-             "auto_close": settings["auto_close"], "stop": False}
+             "auto_close": settings["auto_close"], "stop": False,
+             "self_destruct_delay_s": settings.get("self_destruct_delay_s", 0.0)}
     path = settings["control_file"]
     seen = None
 
@@ -184,9 +194,10 @@ def make_next_wait(settings):
         if not state["auto_close"]:
             return POLL_S
         elapsed = time.time() - state["started"]
-        if elapsed >= state["duration_s"]:
+        deadline = state["duration_s"] + max(0.0, state.get("self_destruct_delay_s", 0.0))
+        if elapsed >= deadline:
             return None
-        return min(POLL_S, state["duration_s"] - elapsed)
+        return min(POLL_S, deadline - elapsed)
 
     return next_wait
 

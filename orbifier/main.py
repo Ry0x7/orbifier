@@ -34,6 +34,12 @@ CONFIG_KEY_ALIASES: dict[str, str] = {
     "mins": "QUEST_MINUTES",
     "timer": "QUEST_MINUTES",
     "duration": "QUEST_MINUTES",
+    "self_destruct_delay": "SELF_DESTRUCT_DELAY",
+    "self-destruct-delay": "SELF_DESTRUCT_DELAY",
+    "self-destruct": "SELF_DESTRUCT_DELAY",
+    "self_destruct": "SELF_DESTRUCT_DELAY",
+    "destruct-delay": "SELF_DESTRUCT_DELAY",
+    "destruct": "SELF_DESTRUCT_DELAY",
     "auto_close": "AUTO_CLOSE",
     "auto-close": "AUTO_CLOSE",
     "autoclose": "AUTO_CLOSE",
@@ -90,6 +96,12 @@ def parse_setting_value(key: str, raw: str):
         except ValueError as exc:
             raise ValueError(user_settings.MINUTES_MESSAGE) from exc
         validated = user_settings.validate({key: mins})
+        return validated[key]
+    if key == "SELF_DESTRUCT_DELAY":
+        token = str(raw).strip()
+        if token[-1:] in ("s", "S"):
+            token = token[:-1]
+        validated = user_settings.validate({key: token})
         return validated[key]
     if key in user_settings.BOOLEAN_KEYS:
         return parse_bool_value(raw)
@@ -232,6 +244,7 @@ def _sync_tracker_record(tracker: QuestTracker, rec) -> None:
             elapsed = max(0.0, tracker._clock() - quest.started)
             quest.duration = elapsed + rec.remaining()
             quest.auto_close = rec.auto_close
+            quest.self_destruct_delay_s = rec.self_destruct_delay_s
 
 
 # ── Interactive modes ─────────────────────────────────────────────────────────
@@ -304,6 +317,7 @@ def _manual_mode_fast(
             cleanup_files=helpers,
             control_file=control_file,
             wall_started=start_time,
+            self_destruct_delay_s=config.self_destruct_delay_s(),
         )
         rec_id = None
         if getattr(proc, "pid", None):
@@ -419,7 +433,12 @@ def _settings_mode() -> None:
         vals = current_settings_dict()
         for key in user_settings.SETTINGS_KEYS:
             val = vals[key]
-            display = f"{val:g} min" if key == "QUEST_MINUTES" else (val or "(Desktop default)")
+            if key == "QUEST_MINUTES":
+                display = f"{val:g} min"
+            elif key == "SELF_DESTRUCT_DELAY":
+                display = f"{val:g}s after 00:00"
+            else:
+                display = val or "(Desktop default)"
             print(f"  {Colors.BOLD}{key:<22s}{Colors.RESET} {display}")
         print_color(f"\n[*] File: {user_settings.settings_path()}", Colors.GRAY)
         raw = input(

@@ -43,11 +43,20 @@ def test_save_is_atomic(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("values", [
     {"QUEST_MINUTES": 0}, {"QUEST_MINUTES": "abc"}, {"QUEST_MINUTES": True},
+    {"SELF_DESTRUCT_DELAY": -1}, {"SELF_DESTRUCT_DELAY": 3601},
+    {"SELF_DESTRUCT_DELAY": "abc"}, {"SELF_DESTRUCT_DELAY": True},
     {"AUTO_CLOSE": "yes"}, {"OUTPUT_DIR": 123},
 ])
 def test_validate_rejects_invalid_values(values):
     with pytest.raises(user_settings.SettingsError):
         user_settings.validate(values)
+
+
+def test_self_destruct_delay_validation():
+    assert user_settings.validate({"SELF_DESTRUCT_DELAY": 0}) == {"SELF_DESTRUCT_DELAY": 0}
+    assert user_settings.validate({"SELF_DESTRUCT_DELAY": "15"}) == {"SELF_DESTRUCT_DELAY": 15}
+    assert user_settings.validate({"SELF_DESTRUCT_DELAY": 12.5}) == {"SELF_DESTRUCT_DELAY": 12.5}
+    assert user_settings.validate({"SELF_DESTRUCT_DELAY": 3600}) == {"SELF_DESTRUCT_DELAY": 3600}
 
 
 def test_malformed_json_is_ignored(monkeypatch, tmp_path):

@@ -236,7 +236,8 @@ def credits_text(c=Colors, enter_prompt=True) -> str:
     • Use Steam Quest when a quest needs Steam to see the game installed.
     • Find Steam app IDs at https://steamdb.info
     • Launch as many quests as you need; each appears in ACTIVE QUESTS.
-    • Each launch uses the timer in SETTINGS (default: {config.QUEST_MINUTES:g} minutes).
+    • Each launch uses the timer in SETTINGS (default: {config.QUEST_MINUTES:g} minutes,
+      self-destruct {config.self_destruct_delay_s():g}s after 00:00 when auto-close is on).
 
     {c.BOLD}{c.RED}WARNING - EDUCATIONAL USE ONLY - USE AT YOUR OWN RISK{c.RESET}
     • You are responsible for complying with Discord's Terms of Service.

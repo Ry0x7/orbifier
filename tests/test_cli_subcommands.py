@@ -371,6 +371,11 @@ def test_config_show_set_and_reset(isolated_env, capsys):
         assert cli.cli_main(["config", "set", "auto-close", "off", "--json"], session_store=isolated_env["store"]) == 0
         assert json.loads(capsys.readouterr().out)["updated"] == {"AUTO_CLOSE": False}
 
+        assert cli.cli_main(["config", "set", "self-destruct-delay", "20s", "--json"], session_store=isolated_env["store"]) == 0
+        assert json.loads(capsys.readouterr().out)["updated"] == {"SELF_DESTRUCT_DELAY": 20}
+        assert config.SELF_DESTRUCT_DELAY == 20
+        assert config.self_destruct_delay_s() == 20.0
+
         assert cli.cli_main(["config", "--json"], session_store=isolated_env["store"]) == 0
         shown = json.loads(capsys.readouterr().out)
         assert shown["settings"]["QUEST_MINUTES"] == 18.0

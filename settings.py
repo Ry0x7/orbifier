@@ -4,7 +4,7 @@
 # ╚═══════════════════════════════════════════════════════════╝
 
 # ── App identity ──────────────────────────────────────────────
-VERSION   = "1.8.0"
+VERSION   = "1.9.0"
 DEVELOPER = "Ry0x7"
 
 # ── GitHub repo (for auto-update in .exe builds) ─────────────
@@ -23,6 +23,7 @@ MAX_SEARCH_RESULTS = 50
 
 # ── Quests ────────────────────────────────────────────────────
 QUEST_MINUTES = 15   # minutes the ACTIVE QUESTS countdown runs per game
+SELF_DESTRUCT_DELAY = 15  # extra seconds after the countdown hits 00:00 before auto-close self-destructs (0 = at 00:00)
 AUTO_CLOSE    = True # automatically close fake game when timer reaches 00:00
 AUTO_CLEAN    = True # automatically delete fake exe & directory after quest stops
 CLOSE_QUESTS_ON_EXIT = True  # stop active fake quests when Orbifier closes

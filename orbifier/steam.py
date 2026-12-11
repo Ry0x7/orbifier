@@ -783,6 +783,7 @@ def steam_quest_mode(
                     cleanup_root=cleanup_root,
                     cleanup_files=helpers,
                     cleanup_extra=(acf,),
+                    self_destruct_delay_s=config.self_destruct_delay_s(),
                     **extra_kw,
                 )
 

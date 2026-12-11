@@ -192,6 +192,7 @@ def test_control_file_round_trip_and_atomic_overwrite(tmp_path):
         "started": 1000.5,
         "auto_close": True,
         "stop": False,
+        "self_destruct_delay_s": 0.0,
     }
 
     write_control_state(ctrl, duration_s=1200.25, started=1000.5, auto_close=False, stop=True)
@@ -200,6 +201,7 @@ def test_control_file_round_trip_and_atomic_overwrite(tmp_path):
         "started": 1000.5,
         "auto_close": False,
         "stop": True,
+        "self_destruct_delay_s": 0.0,
     }
     assert list(ctrl.parent.glob("*.tmp")) == []
 
@@ -247,6 +249,36 @@ def test_make_next_wait_reacts_to_control_file_changes(tmp_path):
     write_control_state(ctrl, duration_s=300.0, started=now, auto_close=False, stop=False)
     assert next_wait() == headless_timer.POLL_S
     write_control_state(ctrl, duration_s=300.0, started=now, auto_close=False, stop=True)
+    assert next_wait() is None
+
+
+def test_self_destruct_delay_extends_headless_deadline(tmp_path):
+    parsed = parse_args(["--duration", "60", "--self-destruct-delay", "15"])
+    assert parsed["self_destruct_delay_s"] == 15.0
+
+    ctrl = tmp_path / "ctrl.json"
+    now = time.time()
+    next_wait = make_next_wait({
+        "name": "Game",
+        "duration_s": 60.0,
+        "started": now - 70.0,
+        "auto_close": True,
+        "control_file": str(ctrl),
+        "self_destruct_delay_s": 0.0,
+    })
+    # Past the clean 60s countdown but inside the 15s self-destruct delay.
+    write_control_state(
+        ctrl, duration_s=60.0, started=now - 70.0, auto_close=True,
+        stop=False, self_destruct_delay_s=15.0,
+    )
+    wait = next_wait()
+    assert wait is not None and 0 < wait <= headless_timer.POLL_S
+
+    # Past countdown + delay -> exits.
+    write_control_state(
+        ctrl, duration_s=60.0, started=now - 90.0, auto_close=True,
+        stop=False, self_destruct_delay_s=15.0,
+    )
     assert next_wait() is None
 
 
@@ -330,7 +362,8 @@ def test_source_mode_headless_faker_runs_copied_exe_and_autoclose(tmp_path):
         assert not list(runtime_dir.glob("zlib*.dll"))
 
     proc = instance.launch_executable(
-        exe, duration_s=1.0, auto_close=True, announce=False, control_file=ctrl
+        exe, duration_s=1.0, auto_close=True, announce=False, control_file=ctrl,
+        self_destruct_delay_s=0,
     )
     assert proc is not None
     try:

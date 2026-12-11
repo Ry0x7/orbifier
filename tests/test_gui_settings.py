@@ -40,6 +40,7 @@ def test_settings_and_home_fit_minimum_window(app):
 
 def test_settings_screen_seeds_from_config(app, monkeypatch):
     monkeypatch.setattr(config, "QUEST_MINUTES", 33.0)
+    monkeypatch.setattr(config, "SELF_DESTRUCT_DELAY", 45)
     monkeypatch.setattr(config, "AUTO_CLOSE", False)
     monkeypatch.setattr(config, "AUTO_CLEAN", False)
     monkeypatch.setattr(config, "CLOSE_QUESTS_ON_EXIT", False)
@@ -47,6 +48,7 @@ def test_settings_screen_seeds_from_config(app, monkeypatch):
     monkeypatch.setattr(config, "OUTPUT_DIR", "C:/tmp/out")
     _show(app)
     assert app.settings_minutes.get() == "33"
+    assert app.settings_delay.get() == "45"
     assert app.settings_autoclose.get() is False
     assert app.settings_autoclean.get() is False
     assert app.settings_close_on_exit.get() is False
@@ -60,6 +62,8 @@ def test_save_writes_json_and_applies(app, tmp_path, monkeypatch):
     _show(app)
     app.settings_minutes.delete(0, "end")
     app.settings_minutes.insert(0, "25")
+    app.settings_delay.delete(0, "end")
+    app.settings_delay.insert(0, "30")
     app.settings_autoclose.set(False)
     app.settings_autoclean.set(False)
     app.settings_close_on_exit.set(False)
@@ -68,8 +72,10 @@ def test_save_writes_json_and_applies(app, tmp_path, monkeypatch):
     app.settings_save()
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data["QUEST_MINUTES"] == 25.0
+    assert data["SELF_DESTRUCT_DELAY"] == 30
     assert data["AUTO_CLEAN"] is False
     assert config.QUEST_MINUTES == 25.0
+    assert config.SELF_DESTRUCT_DELAY == 30
     assert config.AUTO_CLOSE is False
     assert config.AUTO_CLEAN is False
     assert config.CLOSE_QUESTS_ON_EXIT is False

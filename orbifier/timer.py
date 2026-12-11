@@ -7,6 +7,7 @@ executable name, the copy opens this window. Keeping the window open (or
 minimized to the taskbar/tray) allows Discord to see the process and track the quest.
 """
 
+import math
 import os
 import sys
 import time
@@ -31,12 +32,17 @@ class TimerApp:
         duration_s: float = DEFAULT_MINS * 60,
         started: float | None = None,
         auto_close: bool = True,
+        self_destruct_delay_s: float = 0.0,
     ):
         self.root = root
         self.name = name or self._detect_name()
         self.duration_s = float(duration_s)
         self.started = float(started) if started is not None else time.time()
         self.auto_close = auto_close
+        try:
+            self.self_destruct_delay_s = max(0.0, float(self_destruct_delay_s))
+        except (TypeError, ValueError):
+            self.self_destruct_delay_s = 0.0
         self.tray = None
         self._saved_geometry = None
 
@@ -134,11 +140,21 @@ class TimerApp:
             self.root.after(1000, self._tick)
         else:
             self.timer_label.config(fg=DONE_COLOR)
-            if self.auto_close:
+            if not self.auto_close:
+                self.status_label.config(text="✓ Quest time complete (keep open if needed)", fg=ACCENT_COLOR)
+            elif self.self_destruct_delay_s > 0:
+                eff = self.duration_s + self.self_destruct_delay_s - elapsed
+                if eff > 0:
+                    self.status_label.config(
+                        text=f"✓ Quest complete! Self-destruct in {math.ceil(eff)}s...",
+                        fg=ACCENT_COLOR,
+                    )
+                    self.root.after(int(min(1000, max(50, eff * 1000))), self._tick)
+                else:
+                    self.stop_and_exit()
+            else:
                 self.status_label.config(text="✓ Quest complete! Auto-closing in 2s...", fg=ACCENT_COLOR)
                 self.root.after(2000, self.stop_and_exit)
-            else:
-                self.status_label.config(text="✓ Quest time complete (keep open if needed)", fg=ACCENT_COLOR)
 
     def hide_to_tray(self):
         """Hide window to notification tray while keeping IsWindowVisible == 1 for Discord."""
@@ -203,11 +219,13 @@ def run_timer():
     duration_s = float(DEFAULT_MINS * 60)
     started = None
     auto_close = True
+    self_destruct_delay_s = 0.0
 
     try:
         from . import config
         duration_s = float(getattr(config, "QUEST_MINUTES", DEFAULT_MINS) * 60)
         auto_close = bool(getattr(config, "AUTO_CLOSE", True))
+        self_destruct_delay_s = float(config.self_destruct_delay_s())
     except Exception:
         pass
 
@@ -231,7 +249,13 @@ def run_timer():
                 pass
         elif arg == "--auto-close" and i + 1 < len(sys.argv):
             auto_close = sys.argv[i + 1] in ("1", "true", "True")
+        elif arg == "--self-destruct-delay" and i + 1 < len(sys.argv):
+            try:
+                self_destruct_delay_s = max(0.0, float(sys.argv[i + 1]))
+            except ValueError:
+                pass
 
     root = tk.Tk()
-    TimerApp(root, name=name, duration_s=duration_s, started=started, auto_close=auto_close)
+    TimerApp(root, name=name, duration_s=duration_s, started=started,
+             auto_close=auto_close, self_destruct_delay_s=self_destruct_delay_s)
     root.mainloop()
