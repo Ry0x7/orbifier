@@ -9,7 +9,7 @@ one-step keyboard shortcuts (d <num>, s <num>, r <REGION>, /<text>, a, t, ref).
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import config, steam, textmatch
+from . import config, steam
 from .errors import OrbifierError
 from .quest_board import QuestBoard, load_quest_board
 from .quest_launch import launch_quest
@@ -49,14 +49,7 @@ def _desktop_text(quest, db) -> str:
 
 def _filter_quests(board: QuestBoard, region: str, query: str, desktop_only: bool):
     """Board rows matching the region, name filter, and task filter."""
-    results = board.filter(region=region, desktop_only=desktop_only)
-    needle = textmatch.normalize(query)
-    if not needle:
-        return results
-    return [
-        quest for quest in results
-        if needle in textmatch.normalize(f"{quest.name} {quest.app_name}")
-    ]
+    return board.filter(region=region, desktop_only=desktop_only, query=query)
 
 
 def _duration_tag(quest, minutes_override: float | None = None) -> str:

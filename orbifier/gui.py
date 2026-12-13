@@ -1124,6 +1124,13 @@ class OrbifierApp:
 
         PixelButton(row, "REFRESH", self.quest_refresh, width=110, height=32,
                     color=CYAN, scale=2).pack(side="right")
+
+        self._label(row, "SEARCH").pack(side="left", padx=(12, 0))
+        self.quest_search_entry = self._entry(row, width=24)
+        self.quest_search_entry.pack(side="left", fill="x", expand=True, padx=(8, 0), ipady=2)
+        self.quest_search_entry.bind(
+            "<KeyRelease>", lambda _e: self._refresh_quest_list())
+        self.quest_search_entry.bind("<Escape>", self._clear_quest_search)
         self.quest_status_var = tk.StringVar(value="Loading quests...")
         self.quest_status_label = tk.Label(
             frame, textvariable=self.quest_status_var, bg=BG, fg=MUTED,
@@ -1132,9 +1139,14 @@ class OrbifierApp:
         )
         self.quest_status_label.pack(side="top", fill="x", padx=12)
 
+        tk.Label(
+            frame, text=self._quest_header_text(), bg=BG, fg=MUTED,
+            font=self.font, anchor="w",
+        ).pack(side="top", fill="x", padx=(15, 12), pady=(2, 0))
+
         list_wrap = tk.Frame(frame, bg=BG)
         list_wrap.pack(side="top", fill="both", expand=True, padx=12, pady=(4, 2))
-        self.quest_list = self._listbox(list_wrap, height=4)
+        self.quest_list = self._listbox(list_wrap, height=3)
         quest_scroll = tk.Scrollbar(
             list_wrap, orient="vertical", command=self.quest_list.yview,
             bg=PANEL_DARK, troughcolor=BG, activebackground=CYAN,
@@ -1268,7 +1280,8 @@ class OrbifierApp:
 
         region = self.quest_region_var.get()
         desktop_only = bool(self.quest_desktop_only.get())
-        results = board.filter(region=region, desktop_only=desktop_only)
+        query = self._quest_search_query()
+        results = board.filter(region=region, desktop_only=desktop_only, query=query)
         self.quest_board_results = results
 
         self.quest_list.delete(0, "end")
@@ -1279,10 +1292,14 @@ class OrbifierApp:
             self.quest_list.activate(0)
         self._quest_selection_changed()
 
-        hidden = len(board.filter(region=region, desktop_only=False)) - len(results)
+        unfiltered = board.filter(region=region, desktop_only=desktop_only)
+        hidden = len(board.filter(region=region, desktop_only=False)) - len(unfiltered)
+        search_hidden = len(unfiltered) - len(results)
         status = f"{len(results)} {'quest' if len(results) == 1 else 'quests'}"
         if desktop_only and hidden:
             status += f" · {hidden} hidden by DESKTOP ONLY"
+        if query and search_hidden:
+            status += f" · {search_hidden} hidden by SEARCH"
         try:
             status += f" · updated {board.fetched_at.astimezone():%H:%M}"
         except Exception:
@@ -1302,6 +1319,11 @@ class OrbifierApp:
                 message = "No active quests right now. Press REFRESH to check again."
             elif self.quest_board_results:
                 message = "Select a quest to see its app ID, reward, and launch options."
+            elif self._quest_search_query():
+                message = (
+                    "No quests match this search. Clear SEARCH (Esc) or try a "
+                    "different quest or game name."
+                )
             else:
                 message = (
                     "No quests match these filters. Try another region or turn off "
@@ -1370,18 +1392,46 @@ class OrbifierApp:
             f"Steam: {steam}"
         )
 
+    # Fixed column widths for the quest list (name, game, region); the end
+    # date is the last column and needs no padding. Long values truncate
+    # with "~" so every row's columns start at the same character.
+    QUEST_COL_WIDTHS = (30, 20, 12)
+
     @staticmethod
-    def _quest_row_text(quest) -> str:
-        name = quest.name
-        if len(name) > 32:
-            name = name[:31] + "~"
-        app = quest.app_name
-        if len(app) > 22:
-            app = app[:21] + "~"
+    def _quest_col(text, width: int) -> str:
+        text = str(text)
+        if len(text) > width:
+            return text[: width - 1] + "~"
+        return text.ljust(width)
+
+    @classmethod
+    def _quest_header_text(cls) -> str:
+        quest_w, game_w, region_w = cls.QUEST_COL_WIDTHS
+        return (
+            f"{cls._quest_col('QUEST', quest_w)} "
+            f"{cls._quest_col('GAME', game_w)} "
+            f"{cls._quest_col('REGION', region_w)} ENDS"
+        )
+
+    def _quest_search_query(self) -> str:
+        entry = getattr(self, "quest_search_entry", None)
+        return entry.get().strip() if entry is not None else ""
+
+    def _clear_quest_search(self, _event=None):
+        entry = getattr(self, "quest_search_entry", None)
+        if entry is not None and entry.get():
+            entry.delete(0, "end")
+            self._refresh_quest_list()
+
+    @classmethod
+    def _quest_row_text(cls, quest) -> str:
+        quest_w, game_w, region_w = cls.QUEST_COL_WIDTHS
         marker = "" if quest.supported else " · not a desktop quest"
         return (
-            f"{name} · {app} · {quest.availability.label()}"
-            f" · {quest.ends_text()}{marker}"
+            f"{cls._quest_col(quest.name, quest_w)} "
+            f"{cls._quest_col(quest.app_name, game_w)} "
+            f"{cls._quest_col(quest.availability.label(), region_w)} "
+            f"{quest.ends_text()}{marker}"
         )
 
     def quest_launch(self):

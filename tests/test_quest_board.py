@@ -253,6 +253,28 @@ def test_region_filter_all_global_and_country():
     assert {q.name for q in board.filter("us")} == {"Global", "US Only"}
 
 
+def test_query_searches_quest_and_game_names():
+    board = build([
+        make_quest("a", name="Holiday Celebration", app_name="Marvel Rivals"),
+        make_quest("b", name="Watch Trailer", app_name="Other Game", tasks=("WATCH_VIDEO",)),
+        make_quest("c", name="Season Pass", app_name="Marvel Rivals"),
+    ])
+    # Matches quest name...
+    assert [q.name for q in board.filter(query="holiday")] == ["Holiday Celebration"]
+    # ...and game (app) name, case-insensitively.
+    assert {q.name for q in board.filter(query="MARVEL rivals")} == {
+        "Holiday Celebration", "Season Pass",
+    }
+    # Search composes with the existing filters instead of replacing them.
+    assert board.filter(query="other") == []
+    assert [q.name for q in board.filter(query="other", desktop_only=False)] == [
+        "Watch Trailer",
+    ]
+    assert board.filter(query="no such quest") == []
+    assert len(board.filter(query="")) == 2  # desktop-only default drops "Watch Trailer"
+    assert len(board.filter(query="", desktop_only=False)) == 3
+
+
 def test_region_label_variants():
     known = frozenset({"US", "CA", "DE", "FR", "IT", "ES", "PL", "UK"})
     assert RegionAvailability(True, frozenset(), known).label() == "GLOBAL"

@@ -99,7 +99,9 @@ log in to Discord or use a token. It shows:
 
 - quest name, game, Discord app ID, reward, task type, and end time;
 - a region filter with `ALL`, `GLOBAL`, and the country codes seen in the data;
-- **DESKTOP ONLY** (default), which hides watch-video, console, and activity quests.
+- **DESKTOP ONLY** (default), which hides watch-video, console, and activity quests;
+- a **SEARCH** box that live-filters rows by quest or game name as you type
+  (`Esc` in the box clears it), over an aligned QUEST / GAME / REGION / ENDS table.
 
 Regional variants of one campaign are grouped into a single row. The region line shows
 either `GLOBAL`, a short country list, `GLOBAL EXCEPT ...`, or `N REGIONS`. Region data is
@@ -246,7 +248,7 @@ CLI honor `QUEST_MINUTES`, `SELF_DESTRUCT_DELAY`, `AUTO_CLOSE`, `AUTO_CLEAN`,
 
 | Key | Default | Meaning |
 |---|---|---|
-| `VERSION` | `"1.9.0"` | Version shown in the window and used by the update check. |
+| `VERSION` | `"1.10.0"` | Version shown in the window and used by the update check. |
 | `DEVELOPER` | `"Ry0x7"` | Name shown in the status bar. |
 | `GITHUB_REPO_OWNER` | `"Ry0x7"` | Owner of the repo the exe checks for updates. |
 | `GITHUB_REPO_NAME` | `"orbifier"` | Repo the exe checks for updates. |

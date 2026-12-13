@@ -17,6 +17,7 @@ from . import cache, config
 from .errors import QuestBoardError
 from .net import fetch_json
 from .steam import steam_app_id_from_link
+from .textmatch import normalize as _normalize_text
 
 SUPPORTED_TASKS = frozenset({"PLAY_ON_DESKTOP"})
 REGION_ALL = "ALL"
@@ -145,12 +146,27 @@ class QuestBoard:
     fetched_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     skipped: int = 0
 
-    def filter(self, region: str = REGION_ALL, desktop_only: bool = True) -> list[QuestInfo]:
-        """Return quests matching the region and support filters."""
+    def filter(
+        self,
+        region: str = REGION_ALL,
+        desktop_only: bool = True,
+        query: str = "",
+    ) -> list[QuestInfo]:
+        """Return quests matching the region, support, and search filters.
+
+        *query* is a forgiving text search over the quest name and game
+        (app) name, so typing a game name filters the board to its quests.
+        """
         key = str(region or REGION_ALL).strip().upper()
         result = [q for q in self.quests if not desktop_only or q.supported]
         if key != REGION_ALL:
             result = [q for q in result if q.availability.available_in(key)]
+        needle = _normalize_text(query)
+        if needle:
+            result = [
+                q for q in result
+                if needle in _normalize_text(f"{q.name} {q.app_name}")
+            ]
         return sorted(result, key=lambda q: (not q.supported, q.name.casefold(), q.app_id))
 
 

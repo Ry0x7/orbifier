@@ -24,7 +24,10 @@ def is_frozen() -> bool:
 
 def _parse_version(tag: str) -> Version:
     """Parse a version tag like 'v1.0.0' or '1.0.0' into a Version object."""
-    return Version(tag.lstrip('v'))
+    text = str(tag or "").strip()
+    if text[:1] in ("v", "V"):
+        text = text[1:]
+    return Version(text)
 
 
 def _get_latest_release() -> dict | None:
@@ -40,11 +43,29 @@ def _get_latest_release() -> dict | None:
         return None
 
 
-def _find_exe_asset(assets: list) -> dict | None:
-    """Find the .exe download asset from a release."""
-    for asset in assets:
-        name = asset.get('name', '')
-        if name.lower().endswith('.exe'):
+def _find_exe_asset(assets: list, current_name: str | None = None) -> dict | None:
+    """Find the .exe asset matching the running executable.
+
+    Releases ship both orbifier.exe (GUI) and orbifier-cli.exe (CLI), so
+    taking the first .exe in the list can silently swap the GUI build for
+    the CLI build (or vice versa). Prefer an exact name match with the
+    running exe; a renamed GUI exe falls back to orbifier.exe, while a CLI
+    exe with no CLI asset gets no asset rather than the wrong binary.
+    """
+    exes = [
+        asset for asset in assets
+        if str(asset.get('name', '')).lower().endswith('.exe')
+    ]
+    if not exes:
+        return None
+    wanted = (current_name or Path(sys.executable).name).casefold()
+    for asset in exes:
+        if str(asset.get('name', '')).casefold() == wanted:
+            return asset
+    if wanted.endswith("-cli.exe"):
+        return None
+    for asset in exes:
+        if str(asset.get('name', '')).casefold() == 'orbifier.exe':
             return asset
     return None
 
@@ -91,7 +112,25 @@ def _replace_exe(new_exe: Path) -> None:
         # Try to restore original
         if old_exe.exists() and not current_exe.exists():
             os.rename(old_exe, current_exe)
+        # Don't leave the downloaded replacement lying around on failure.
+        try:
+            new_exe.unlink(missing_ok=True)
+        except OSError:
+            pass
         print_color(f"[UPDATE] Failed to apply update: {e}", Colors.RED)
+
+
+def _cleanup_stale_old() -> None:
+    """Remove a previous update's ``.old`` exe once its process has exited.
+
+    A successful update renames the running exe to ``.old`` and exits, so on
+    the next launch nothing holds the file any more. Best effort only: a
+    leftover lock just leaves the file for the following launch.
+    """
+    try:
+        Path(sys.executable).with_suffix('.old').unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def auto_update() -> None:
@@ -102,6 +141,8 @@ def auto_update() -> None:
     """
     if not is_frozen():
         return  # Running from source – skip update entirely
+
+    _cleanup_stale_old()
 
     try:
         loading_animation("Checking for updates", 1.2)
@@ -132,14 +173,26 @@ def auto_update() -> None:
         print_color(f"[UPDATE] Download manually: {config.REPO_URL}/releases/latest", Colors.GRAY)
         return
 
-    # 4. Download + replace
+    # 4. Download + replace. Stage the download next to the running exe so
+    # the final rename stays on one volume (renames across drives fail).
     print_color(f"[UPDATE] New version available: {config.VERSION} → {tag}", Colors.GREEN, bold=True)
+    tmp: Path | None = None
     try:
         loading_animation(f"Downloading {asset['name']}", 2.0)
-        tmp = Path(tempfile.mktemp(suffix='.exe'))
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=".orbifier-update-", suffix=".exe", dir=Path(sys.executable).parent,
+        )
+        os.close(fd)
+        tmp = Path(tmp_name)
         _download_file(asset['browser_download_url'], tmp)
-        _replace_exe(tmp)
+        _replace_exe(tmp)  # exits the process on success
+        tmp = None  # _replace_exe consumed (or cleaned up) the download
     except Exception as e:
+        if tmp is not None:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
         print_color(f"[UPDATE] Download failed: {e}", Colors.YELLOW)
         print_color(f"[UPDATE] Download manually: {config.REPO_URL}/releases/latest", Colors.GRAY)
 

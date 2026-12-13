@@ -176,6 +176,48 @@ def test_region_filter_changes_visible_rows(app, board):
     assert any("Video Quest" in label and "not a desktop quest" in label for label in labels)
 
 
+def test_search_entry_filters_rows_by_quest_and_game(app, board):
+    app._set_quest_region("ALL")
+    app.quest_desktop_only.set(True)
+    app.quest_search_entry.delete(0, "end")
+    load_board(app, board)
+    assert app.quest_list.size() == 3
+
+    app.quest_search_entry.delete(0, "end")
+    app.quest_search_entry.insert(0, "global")
+    app._refresh_quest_list()
+    labels = [app.quest_list.get(i) for i in range(app.quest_list.size())]
+    assert len(labels) == 1
+    assert "Global Quest" in labels[0]
+    assert "hidden by SEARCH" in app.quest_status_var.get()
+
+    # Game (app) name search: every fixture game is "<Quest name> Game".
+    app.quest_search_entry.delete(0, "end")
+    app.quest_search_entry.insert(0, "us quest game")
+    app._refresh_quest_list()
+    labels = [app.quest_list.get(i) for i in range(app.quest_list.size())]
+    assert len(labels) == 1
+    assert "US Quest" in labels[0]
+
+    app._clear_quest_search()
+    assert app.quest_search_entry.get() == ""
+    assert app.quest_list.size() == 3
+
+
+def test_quest_rows_use_aligned_columns(app, board):
+    app._set_quest_region("ALL")
+    app.quest_desktop_only.set(True)
+    app.quest_search_entry.delete(0, "end")
+    load_board(app, board)
+    labels = [app.quest_list.get(i) for i in range(app.quest_list.size())]
+    ends_starts = {label.index("ends ") for label in labels}
+    assert len(ends_starts) == 1, labels
+    game_col = app.QUEST_COL_WIDTHS[0] + 1
+    for label in labels:
+        # Game column starts at the same character on every row.
+        assert label[game_col - 1] == " "
+
+
 def test_selection_updates_detail_and_launch_state(app, board):
     load_board(app, board)
     app._set_quest_region("US")
