@@ -1,0 +1,45 @@
+name: Bug report
+description: Report something that is broken or behaves incorrectly
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please use the **GUI log panel** output (the
+        `[OK]` / `[!]` / `[ERROR]` lines) when describing failures.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you expected to happen, and what actually happened.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Exact steps, including the screen used (Game Database, Quest Board, Manual EXE, Steam Quest, CLI).
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Orbifier version
+      description: Shown in the status bar, for example v1.10.0. Note whether this is orbifier.exe, orbifier-cli.exe, or running from source.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Windows version
+      placeholder: "Example: Windows 11 Pro 10.0.26200"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log output or screenshots
+      description: Paste relevant log lines. For UI problems, attach a screenshot of the window.
+    validations:
+      required: false
