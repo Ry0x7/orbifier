@@ -336,7 +336,7 @@ _STAGED_DEPOT_TEMPLATE = '''
 \t\t}}'''
 
 
-_INVALID_PATH_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_INVALID_PATH_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
 _STEAM_STORE_APP_RE = re.compile(r"store\.steampowered\.com/app/(\d+)", re.IGNORECASE)
 
 
@@ -356,11 +356,24 @@ def sanitize_path_component(part: str, fallback: str = "Game") -> str:
     """Make *part* a valid Windows file/folder name.
 
     Drops trademark symbols and characters Windows rejects (``: ? * " < > |``),
-    collapses whitespace and strips trailing dots/spaces.
+    replaces invalid characters without collapsing intentional spaces, and strips
+    trailing dots/spaces.
     """
-    part = part.translate(str.maketrans("", "", "®™©℠"))
-    part = _INVALID_PATH_CHARS.sub(" ", part)
-    part = " ".join(part.split()).rstrip(". ")
+    part = (part or "").translate(str.maketrans("", "", "®™©℠“”"))
+    out: list[str] = []
+    i = 0
+    while i < len(part):
+        if _INVALID_PATH_CHARS.match(part[i]):
+            while i < len(part) and _INVALID_PATH_CHARS.match(part[i]):
+                i += 1
+            prev_space = bool(out) and out[-1] == " "
+            next_space = i < len(part) and part[i] == " "
+            if out and i < len(part) and not prev_space and not next_space:
+                out.append(" ")
+        else:
+            out.append(part[i])
+            i += 1
+    part = "".join(out).lstrip().rstrip(". ")
     if not part:
         return fallback
     if part.split(".")[0].upper() in _RESERVED_NAMES:
@@ -370,16 +383,7 @@ def sanitize_path_component(part: str, fallback: str = "Game") -> str:
 
 def sanitize_installdir(installdir: str, fallback: str = "Game") -> str:
     """Single valid folder name for steamapps/common/<installdir>."""
-    return sanitize_path_component(installdir.replace("/", " ").replace("\\", " "), fallback)
-
-
-def sanitize_executable(executable: str) -> str:
-    """Sanitize each segment of a relative exe path (keeps '/' separators)."""
-    parts = [p for p in executable.replace("\\", "/").split("/") if p not in ("", ".", "..")]
-    parts = [sanitize_path_component(p) for p in parts] or ["Game.exe"]
-    if not parts[-1].lower().endswith(".exe"):
-        parts[-1] += ".exe"
-    return "/".join(parts)
+    return sanitize_path_component(installdir, fallback)
 
 
 def steamapps_path(steam_path: Path) -> Path:
