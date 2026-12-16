@@ -772,6 +772,35 @@ def _cmd_steam_launch(args, store: SessionStore) -> int:
     if getattr(args, "exe", None):
         info["executable"] = args.exe.replace("\\", "/")
 
+    return _launch_steam_info(args, store, steam_path, appid, info, minutes=minutes)
+
+
+def _cmd_steam_manual(args, store: SessionStore) -> int:
+    """Launch a Steam setup from values typed by the user, with no Steam lookup."""
+    json_mode = bool(getattr(args, "json", False))
+    try:
+        minutes = _validate_minutes(getattr(args, "minutes", None))
+        info = steam.manual_steam_info(
+            args.appid, args.install_dir, args.exe, getattr(args, "name", None),
+        )
+    except ValueError as e:
+        return _err(str(e), json_mode=json_mode)
+
+    raw_steam = getattr(args, "steam_path", None)
+    steam_path = Path(raw_steam).expanduser() if raw_steam else steam.get_steam_path()
+    if steam_path is None or not steam.is_steam_library(steam_path):
+        return _err(
+            "Steam library not found. Pass --steam-path <folder containing steamapps>.",
+            json_mode=json_mode,
+        )
+    return _launch_steam_info(args, store, steam_path, int(args.appid), info, minutes=minutes)
+
+
+def _launch_steam_info(args, store: SessionStore, steam_path: Path, appid: int,
+                       info: dict, *, minutes) -> int:
+    """Write the manifest and game file for *info*, launch it, and register it."""
+    json_mode = bool(getattr(args, "json", False))
+    quiet = bool(getattr(args, "quiet", False))
     manifest_mode = getattr(args, "manifest", "installed") or "installed"
     try:
         fake_exe = steam.steam_fake_exe_path(steam_path, info["installdir"], info["executable"])
@@ -1173,6 +1202,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_s_launch.add_argument("--manifest", choices=("installed", "legacy"), default="installed")
     _add_launch_flags(p_s_launch)
     p_s_launch.set_defaults(handler=_cmd_steam_launch)
+
+    p_s_manual = s_sub.add_parser("manual", parents=[shared], help="Launch from a hand-entered app ID, folder and exe (no Steam lookup)")
+    p_s_manual.add_argument("appid", help="Numeric Steam app ID")
+    p_s_manual.add_argument("--install-dir", required=True, help="Folder name under steamapps/common")
+    p_s_manual.add_argument("--exe", required=True, help="Executable path relative to the install folder")
+    p_s_manual.add_argument("--name", default=None, help="Game name written to the manifest (default: App <id>)")
+    p_s_manual.add_argument("--steam-path", default=None, help="Steam library or steamapps folder")
+    p_s_manual.add_argument("--manifest", choices=("installed", "legacy"), default="installed")
+    _add_launch_flags(p_s_manual)
+    p_s_manual.set_defaults(handler=_cmd_steam_manual)
 
     p_s_del = s_sub.add_parser("delete", aliases=["rm"], parents=[shared], help="Delete Steam manifest and fake game files")
     p_s_del.add_argument("appid", help="Numeric Steam app ID")

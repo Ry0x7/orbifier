@@ -313,6 +313,56 @@ def test_manual_delete_subform(isolated_env, capsys):
 
 # ── Steam subcommands ─────────────────────────────────────────────────────────
 
+def test_steam_manual_launch_needs_no_steam_lookup(isolated_env, monkeypatch, capsys):
+    steam_dir = isolated_env["tmp_path"] / "Steam"
+    (steam_dir / "steamapps").mkdir(parents=True)
+
+    def no_network(*a, **kw):
+        raise AssertionError("manual setup must not query Steam")
+
+    monkeypatch.setattr(cli.steam, "fetch_steam_app_info", no_network)
+    monkeypatch.setattr(cli.steam, "search_steam_games", no_network)
+
+    assert cli.cli_main(
+        ["steam", "manual", "2399830", "--install-dir", "ARK Survival Ascended",
+         "--exe", "ShooterGame/Binaries/Win64/ArkAscended.exe", "--name", "ARK: Survival Ascended",
+         "--steam-path", str(steam_dir), "-m", "15", "--json"],
+        session_store=isolated_env["store"],
+    ) == 0
+    assert json.loads(capsys.readouterr().out)["quest"]["kind"] == "steam"
+
+    acf = steam_dir / "steamapps" / "appmanifest_2399830.acf"
+    exe = (steam_dir / "steamapps" / "common" / "ARK Survival Ascended"
+           / "ShooterGame" / "Binaries" / "Win64" / "ArkAscended.exe")
+    assert acf.is_file() and exe.is_file()
+    text = acf.read_text(encoding="utf-8")
+    assert '"appid"' in text and "2399830" in text
+    assert "ARK: Survival Ascended" in text
+    assert "ARK Survival Ascended" in text
+
+
+def test_steam_manual_requires_install_dir_and_exe(isolated_env, capsys):
+    steam_dir = isolated_env["tmp_path"] / "Steam"
+    (steam_dir / "steamapps").mkdir(parents=True)
+    rc = cli.cli_main(
+        ["steam", "manual", "2399830", "--steam-path", str(steam_dir)],
+        session_store=isolated_env["store"],
+    )
+    assert rc != 0
+    assert not list((steam_dir / "steamapps").glob("appmanifest_*.acf"))
+
+
+def test_steam_manual_rejects_bad_app_id(isolated_env, capsys):
+    steam_dir = isolated_env["tmp_path"] / "Steam"
+    (steam_dir / "steamapps").mkdir(parents=True)
+    rc = cli.cli_main(
+        ["steam", "manual", "abc", "--install-dir", "X", "--exe", "x.exe",
+         "--steam-path", str(steam_dir), "--json"],
+        session_store=isolated_env["store"],
+    )
+    assert rc == 1
+    assert not list((steam_dir / "steamapps").glob("appmanifest_*.acf"))
+
 def test_steam_search_launch_and_delete(isolated_env, monkeypatch, capsys):
     steam_dir = isolated_env["tmp_path"] / "Steam"
     (steam_dir / "steamapps").mkdir(parents=True)
