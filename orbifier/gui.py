@@ -1755,6 +1755,16 @@ class OrbifierApp:
                        activebackground=BG, activeforeground=TEXT,
                        font=self.font_small).pack(side="left")
 
+        manual_row = self._row(frame, pady=2)
+        self.steam_manual = tk.BooleanVar(value=False)
+        tk.Checkbutton(manual_row, text="MANUAL SETUP (NO STEAM LOOKUP)",
+                       variable=self.steam_manual, bg=BG, fg=TEXT, selectcolor=PANEL_DARK,
+                       activebackground=BG, activeforeground=TEXT,
+                       font=self.font_small).pack(side="left")
+        self._label(manual_row, "GAME NAME").pack(side="left", padx=(8, 0))
+        self.steam_name = self._entry(manual_row, width=22)
+        self.steam_name.pack(side="left", padx=4, ipady=3)
+
         row3 = self._row(frame, pady=2)
         self._label(row3, "OVERRIDE EXE").pack(side="left")
         self.steam_override = self._entry(row3, width=20)
@@ -1821,6 +1831,9 @@ class OrbifierApp:
         if not raw_path:
             self.log("[!] Set STEAM PATH first.", "warn")
             return
+        if self.steam_manual.get():
+            self._steam_create_manual(Path(raw_path))
+            return
         if not sel:
             self.log("[!] Search and select a game first.", "warn")
             return
@@ -1861,6 +1874,30 @@ class OrbifierApp:
 
         self.run_task(f"Fetching Steam app info for {appid}",
                       lambda: steam.fetch_steam_app_info(appid), got_info)
+
+    def _steam_create_manual(self, steam_path: Path):
+        """Create the Steam files from typed values, without any Steam lookup."""
+        if not steam.is_steam_library(steam_path):
+            self.log(f"[!] Steam library not found: {steam_path}. Check STEAM PATH.", "warn")
+            return
+        sel = self.steam_list.curselection()
+        query = self.steam_query.get().strip()
+        if query.isascii() and query.isdigit():
+            raw_id = query
+        elif sel:
+            raw_id = self.steam_results[sel[0]]["id"]
+        else:
+            raw_id = ""
+        try:
+            info = steam.manual_steam_info(
+                raw_id, self.steam_install.get(), self.steam_override.get(),
+                self.steam_name.get(),
+            )
+        except ValueError as e:
+            self.log(f"[!] {e}", "warn")
+            return
+        self.log(f"[*] Manual setup for Steam app ID {int(raw_id)}.", "info")
+        self._steam_confirm_and_write(steam_path, int(raw_id), info)
 
     def _steam_confirm_and_write(self, steam_path: Path, appid: int, info: dict):
         try:
@@ -1940,6 +1977,11 @@ class OrbifierApp:
         if not raw_path:
             self.log("[!] Set STEAM PATH first.", "warn")
             return
+        manual_id = self.steam_query.get().strip()
+        if self.steam_manual.get() and not sel and manual_id.isascii() and manual_id.isdigit():
+            typed_name = self.steam_name.get().strip() or f"App {int(manual_id)}"
+            self.steam_results = [{"id": int(manual_id), "name": typed_name}]
+            sel = (0,)
         if not sel:
             self.log("[!] Search and select a game first.", "warn")
             return

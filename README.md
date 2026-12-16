@@ -161,6 +161,14 @@ For the EA SPORTS FC 27 instructions:
 This creates `steamapps\appmanifest_4080220.acf` and
 `steamapps\common\EA SPORTS FC 27\fc27.exe` without duplicating the game folder.
 
+**Manual setup.** Some quests need a specific folder and exe that Steam's metadata does not
+give (for example ARK: Survival Ascended, which wants
+`ShooterGame\Binaries\Win64\ArkAscended.exe` under `ARK Survival Ascended`). Tick
+**MANUAL SETUP (NO STEAM LOOKUP)**, type the numeric app ID in **NAME / APP ID**, fill
+**INSTALL FOLDER** and **OVERRIDE EXE**, and optionally a **GAME NAME** for the manifest.
+Nothing is fetched from Steam, and **DELETE** uses the same fields. The CLI equivalent is
+`orbifier-cli steam manual <appid> --install-dir <folder> --exe <relative\path.exe> [--name <name>]`.
+
 The **STEAM QUEST** screen and the GUI **QUEST BOARD** do **not** remove the manifest
 automatically. STOP removes the game file when **AUTO_CLEAN** is on, but the `.acf` file
 remains until you delete it, and Steam may show the game as installed in the meantime.
@@ -195,6 +203,7 @@ orbifier-cli manual <Game.exe> [-m 15] [--wait]
 
 orbifier-cli steam search <query>
 orbifier-cli steam launch <name|appid> [-m 15]
+orbifier-cli steam manual <appid> --install-dir <folder> --exe <path.exe> [--name <name>] [-m 15]
 orbifier-cli steam delete <appid>
 
 orbifier-cli active                      (or: status / ps) running quests, countdown, auto-close state
@@ -248,7 +257,7 @@ CLI honor `QUEST_MINUTES`, `SELF_DESTRUCT_DELAY`, `AUTO_CLOSE`, `AUTO_CLEAN`,
 
 | Key | Default | Meaning |
 |---|---|---|
-| `VERSION` | `"1.10.1"` | Version shown in the window and used by the update check. |
+| `VERSION` | `"1.11.0"` | Version shown in the window and used by the update check. |
 | `DEVELOPER` | `"Ry0x7"` | Name shown in the status bar. |
 | `GITHUB_REPO_OWNER` | `"Ry0x7"` | Owner of the repo the exe checks for updates. |
 | `GITHUB_REPO_NAME` | `"orbifier"` | Repo the exe checks for updates. |

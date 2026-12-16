@@ -6,7 +6,7 @@ from orbifier import faker, steam
 
 from orbifier.steam import (
     _pick_windows_exe, sanitize_installdir, steam_app_id_from_link,
-    steam_fake_exe_path,
+    steam_fake_exe_path, manual_steam_info,
 )
 from orbifier.textmatch import match_score, normalize, NO_MATCH, EXACT
 
@@ -38,6 +38,37 @@ class TestSanitize:
         p = steam_fake_exe_path(Path("C:/Steam"), "Call of Duty®: Modern Warfare™ 4", "Game.exe")
         assert p.parent.name == "Call of Duty Modern Warfare 4"
         assert ":" not in str(p)[2:]
+
+class TestManualSteamInfo:
+    def test_builds_info_from_typed_values(self):
+        info = manual_steam_info("2399830", "ARK Survival Ascended",
+                                 "ShooterGame\\Binaries\\Win64\\ArkAscended.exe", "ARK: Survival Ascended")
+        assert info == {
+            "name": "ARK: Survival Ascended",
+            "installdir": "ARK Survival Ascended",
+            "executable": "ShooterGame/Binaries/Win64/ArkAscended.exe",
+            "depot_id": None,
+        }
+
+    def test_name_defaults_to_app_id(self):
+        assert manual_steam_info(42, "Foo", "foo.exe")["name"] == "App 42"
+        assert manual_steam_info(42, "Foo", "foo.exe", "  ")["name"] == "App 42"
+
+    def test_installdir_is_sanitized_and_double_spaces_kept(self):
+        assert manual_steam_info(1, "Yu-Gi-Oh!  Master Duel", "a.exe")["installdir"] == "Yu-Gi-Oh!  Master Duel"
+        assert manual_steam_info(1, "A: B", "a.exe")["installdir"] == "A B"
+
+    @pytest.mark.parametrize("appid", ["", "abc", "0", "-5", None])
+    def test_rejects_bad_app_id(self, appid):
+        with pytest.raises(ValueError):
+            manual_steam_info(appid, "Foo", "foo.exe")
+
+    def test_requires_install_dir_and_exe(self):
+        with pytest.raises(ValueError):
+            manual_steam_info(1, "  ", "foo.exe")
+        with pytest.raises(ValueError):
+            manual_steam_info(1, "Foo", "")
+
 
 class TestSteamLink:
     def test_store_link_returns_app_id(self):

@@ -474,6 +474,32 @@ def executable_path(directory: Path, executable: str) -> Path:
     return target
 
 
+def manual_steam_info(appid, installdir: str, executable: str, name: str | None = None) -> dict:
+    """Build the app info for a hand-entered Steam setup (no Steam lookup).
+
+    Used when the user supplies the app ID, install folder and executable
+    themselves, for example from a community guide. Raises ValueError with a
+    user-facing message when a required value is missing or invalid.
+    """
+    try:
+        app = int(str(appid).strip())
+    except (TypeError, ValueError):
+        raise ValueError("Enter a positive numeric Steam app ID.") from None
+    if app <= 0:
+        raise ValueError("Enter a positive numeric Steam app ID.")
+    if not (installdir or "").strip():
+        raise ValueError("Enter the install folder (the name under steamapps/common).")
+    exe = (executable or "").strip().replace("\\", "/")
+    if not exe:
+        raise ValueError("Enter the executable path, relative to the install folder.")
+    return {
+        "name": (name or "").strip() or f"App {app}",
+        "installdir": sanitize_installdir(installdir),
+        "executable": exe,
+        "depot_id": None,
+    }
+
+
 def create_steam_fake_exe(faker, fake_exe_path: Path, executable: str, *, quiet: bool = False) -> bool:
     """Copy the faker exe to *fake_exe_path*. Returns True on success."""
     try:
