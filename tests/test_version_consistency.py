@@ -1,6 +1,6 @@
 """The version must agree in settings.py, config.py's fallback, and the README.
 
-AGENTS.md requires the three to stay aligned before a release commit; this
+The three must stay aligned before a release commit; this
 test is the automated check (the README "Versioning" section says the same).
 """
 
