@@ -33,6 +33,14 @@ _SKIP_EXE_TOKEN_RE = re.compile(
     r"(?<![a-z0-9])eac(?![a-z0-9])|[_-]be(?:\.exe)?$",
     re.IGNORECASE,
 )
+# Never usable as a fallback: installers, redistributables, and uninstallers.
+# Anti-cheat names such as ``*_be.exe`` are NOT listed here: when Discord's
+# entry lists only that process (e.g. ARK: Survival Ascended), it is the one
+# Discord detects.
+_NEVER_EXE_PATTERNS = (
+    'unins', 'setup', 'install', 'redist', 'prereq', 'vcredist', 'dotnetfx',
+)
+
 # Secondary/non-default executables: deprioritized below clean main-game exes,
 # but still kept as a fallback if nothing better exists.
 _SECONDARY_EXE_TOKEN_RE = re.compile(
@@ -205,8 +213,44 @@ class DiscordGamesDB:
                 candidates.sort(key=lambda item: item[0])
             return [name for _, name in candidates]
 
+        if skip_patterns:
+            # Everything was filtered out, so the skip patterns would leave
+            # the game with no executable at all. Discord detects the process
+            # names in its own list, so fall back to the least-bad entries.
+            fallback = self._fallback_win32_exes(game)
+            if fallback:
+                return fallback
+
         known = KNOWN_DISCORD_EXECUTABLES.get(str(game.get('id', '')))
         return [known] if known else []
+
+    @staticmethod
+    def _fallback_win32_exes(game: dict) -> list:
+        """Windows exes kept when the normal skip filter removes every entry.
+
+        Honors Discord's ``is_launcher`` flag and drops installers and
+        redistributables, but keeps anti-cheat bootstrappers and names that
+        only contain a skip word (``crash`` in ``crashbandicoot4.exe``).
+        """
+        found, seen = [], set()
+        for exe in game.get('executables', []):
+            if not isinstance(exe, dict) or exe.get('os') != 'win32':
+                continue
+            if exe.get('is_launcher'):
+                continue
+            name = str(exe.get('name', '')).replace('\\', '/').strip()
+            if name.startswith('>'):
+                name = name[1:]
+            base = name.lower().rsplit('/', 1)[-1]
+            if not name or any(p in base for p in _NEVER_EXE_PATTERNS):
+                continue
+            key = name.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            found.append((bool(exe.get('arguments')), is_secondary_exe(name), len(found), name))
+        found.sort(key=lambda item: item[:3])
+        return [item[3] for item in found]
 
     def get_win32_executable(self, game: dict) -> str | None:
         candidates = self._filter_win32_exes(game, skip_patterns=True)

@@ -158,6 +158,53 @@ class TestFilterWin32Exes:
         assert db.get_win32_executable(marathon) == "Marathon.exe"
         assert db.get_all_executables(marathon) == ["Marathon.exe"]
 
+    def test_falls_back_to_anticheat_exe_when_it_is_the_only_entry(self):
+        # ARK: Survival Ascended lists only win64/arkascended_be.exe in Discord's
+        # database, so the skip filter used to leave it with no executable.
+        db = _make_db_with_games([])
+        ark = {
+            "id": "1166979555806949406",
+            "name": "ARK: Survival Ascended",
+            "executables": [
+                {"os": "win32", "name": "win64/arkascended_be.exe", "is_launcher": False},
+            ],
+        }
+        assert db.get_win32_executable(ark) == "win64/arkascended_be.exe"
+
+    def test_fallback_keeps_names_that_only_contain_a_skip_word(self):
+        db = _make_db_with_games([])
+        game = {
+            "id": "30",
+            "name": "Crash Bandicoot 4: It's About Time",
+            "executables": [{"os": "win32", "name": "win64/crashbandicoot4.exe"}],
+        }
+        assert db.get_win32_executable(game) == "win64/crashbandicoot4.exe"
+
+    def test_fallback_still_rejects_launchers_and_installers(self):
+        db = _make_db_with_games([])
+        game = {
+            "id": "31",
+            "name": "Only Junk",
+            "executables": [
+                {"os": "win32", "name": "launcher/launcher.exe", "is_launcher": True},
+                {"os": "win32", "name": "installer/vcredist_x86.exe"},
+                {"os": "win32", "name": "jsrsetup.exe"},
+            ],
+        }
+        assert db.get_win32_executable(game) is None
+
+    def test_fallback_not_used_when_a_normal_exe_exists(self):
+        db = _make_db_with_games([])
+        game = {
+            "id": "32",
+            "name": "Shooter",
+            "executables": [
+                {"os": "win32", "name": "shooter_be.exe"},
+                {"os": "win32", "name": "shooter.exe"},
+            ],
+        }
+        assert db.get_win32_executable(game) == "shooter.exe"
+
     def test_get_game_by_steam_app_id_prefers_entry_with_exe(self):
         games = [
             {
