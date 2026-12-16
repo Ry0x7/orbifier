@@ -248,7 +248,7 @@ CLI honor `QUEST_MINUTES`, `SELF_DESTRUCT_DELAY`, `AUTO_CLOSE`, `AUTO_CLEAN`,
 
 | Key | Default | Meaning |
 |---|---|---|
-| `VERSION` | `"1.10.0"` | Version shown in the window and used by the update check. |
+| `VERSION` | `"1.10.1"` | Version shown in the window and used by the update check. |
 | `DEVELOPER` | `"Ry0x7"` | Name shown in the status bar. |
 | `GITHUB_REPO_OWNER` | `"Ry0x7"` | Owner of the repo the exe checks for updates. |
 | `GITHUB_REPO_NAME` | `"orbifier"` | Repo the exe checks for updates. |
