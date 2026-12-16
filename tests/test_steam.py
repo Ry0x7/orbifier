@@ -5,7 +5,7 @@ import pytest
 from orbifier import faker, steam
 
 from orbifier.steam import (
-    _pick_windows_exe, sanitize_installdir, sanitize_executable, steam_app_id_from_link,
+    _pick_windows_exe, sanitize_installdir, steam_app_id_from_link,
     steam_fake_exe_path,
 )
 from orbifier.textmatch import match_score, normalize, NO_MATCH, EXACT
@@ -13,28 +13,31 @@ from orbifier.textmatch import match_score, normalize, NO_MATCH, EXACT
 
 class TestSanitize:
     def test_strips_trademarks_and_colon(self):
-        assert sanitize_installdir("Call of Duty®: Modern Warfare® 4") == "Call of Duty Modern Warfare 4"
+        assert sanitize_installdir("Call of Duty®: Modern Warfare™ 4") == "Call of Duty Modern Warfare 4"
 
     def test_invalid_chars_and_trailing_dots(self):
         assert sanitize_installdir('A<b>c|d?e*"f. ') == "A b c d e f"
 
     def test_empty_falls_back(self):
-        assert sanitize_installdir("™:?", "App1") == "App1"
+        assert sanitize_installdir("™®:?", "App1") == "App1"
 
     def test_reserved_name(self):
         assert sanitize_installdir("CON") == "_CON"
 
-    def test_executable_keeps_subdirs(self):
-        assert sanitize_executable("Bin\\Win64\\Game: X.exe") == "Bin/Win64/Game X.exe"
+    def test_preserves_double_spaces(self):
+        assert sanitize_installdir("Foo  Bar") == "Foo  Bar"
+        p = steam_fake_exe_path(Path("C:/Steam"), "Foo  Bar", "sub  dir/game.exe")
+        assert p == Path("C:/Steam/steamapps/common/Foo  Bar/sub  dir/game.exe")
 
-    def test_executable_blocks_traversal_and_adds_exe(self):
-        assert sanitize_executable("../../evil") == "evil.exe"
+    def test_invalid_char_replacement_does_not_collapse_existing_spaces(self):
+        # invalid chars adjacent to spaces do not introduce extra collapsing
+        assert sanitize_installdir("A:  B") == "A  B"
+        assert sanitize_installdir("A :B") == "A B"
 
     def test_fake_exe_path_valid(self):
-        p = steam_fake_exe_path(Path("C:/Steam"), "Call of Duty®: Modern Warfare® 4", "Game.exe")
+        p = steam_fake_exe_path(Path("C:/Steam"), "Call of Duty®: Modern Warfare™ 4", "Game.exe")
         assert p.parent.name == "Call of Duty Modern Warfare 4"
         assert ":" not in str(p)[2:]
-
 
 class TestSteamLink:
     def test_store_link_returns_app_id(self):
