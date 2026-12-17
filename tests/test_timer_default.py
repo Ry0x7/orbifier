@@ -60,3 +60,39 @@ def test_launch_uses_configured_timer_default(tmp_path, monkeypatch):
     assert proc is not None
     timer_proc = next(p for p in launched if "--duration" in p.args)
     assert timer_proc.args[timer_proc.args.index("--duration") + 1] == "1500"
+
+
+def test_timer_tk_none_fallback_stops_watched_pid_on_expiry(monkeypatch):
+    stopped = []
+    monkeypatch.setattr(timer, "tk", None)
+    monkeypatch.setattr(timer, "_watched_pid_alive", lambda pid: True)
+    monkeypatch.setattr(timer, "_stop_watched_pid", lambda pid: stopped.append(pid))
+    monkeypatch.setattr(
+        timer.sys,
+        "argv",
+        ["timer.py", "--duration", "0.01", "--auto-close", "1", "--self-destruct-delay", "0", "--watch-pid", "9876"],
+    )
+    timer.run_timer()
+    assert stopped == [9876]
+
+
+def test_timer_tk_none_fallback_exits_when_watched_pid_dies(monkeypatch):
+    stopped = []
+    alive_checks = iter([True, False])
+    monkeypatch.setattr(timer, "tk", None)
+    monkeypatch.setattr(timer, "_watched_pid_alive", lambda pid: next(alive_checks, False))
+    monkeypatch.setattr(timer, "_stop_watched_pid", lambda pid: stopped.append(pid))
+    monkeypatch.setattr(timer.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(
+        timer.sys,
+        "argv",
+        ["timer.py", "--duration", "3600", "--auto-close", "0", "--watch-pid", "4321"],
+    )
+    timer.run_timer()
+    assert stopped == [4321]
+
+
+def test_embedded_timer_pyw_compiles_and_supports_tk_fallback():
+    compile(faker._TIMER_PYW_CODE, "<_orbifier_timer.pyw>", "exec")
+    assert "except ImportError:" in faker._TIMER_PYW_CODE
+    assert "_run_headless_fallback" in faker._TIMER_PYW_CODE

@@ -9,6 +9,7 @@ minimized to the taskbar/tray) allows Discord to see the process and track the q
 
 import math
 import os
+import signal
 import sys
 import time
 from pathlib import Path
@@ -28,6 +29,77 @@ DONE_COLOR    = "#ff6b8b"
 DEFAULT_MINS  = 15
 
 
+def _watched_pid_alive(pid: int | None) -> bool:
+    if pid is None:
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    if sys.platform.startswith("linux"):
+        try:
+            stat_text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="ignore")
+            rparen = stat_text.rfind(")")
+            if rparen != -1:
+                fields = stat_text[rparen + 2:].split()
+                if fields and fields[0] in ("Z", "X"):
+                    return False
+        except OSError:
+            pass
+    return True
+
+
+def _stop_watched_pid(pid: int | None) -> None:
+    if pid is None:
+        return
+    try:
+        os.kill(pid, getattr(signal, "SIGTERM", 15))
+    except OSError:
+        pass
+
+
+def _run_headless_fallback(
+    duration_s: float,
+    started: float | None,
+    auto_close: bool,
+    self_destruct_delay_s: float,
+    watch_pid: int | None = None,
+) -> None:
+    start_ts = started if started is not None else time.time()
+    deadline = start_ts + duration_s + max(0.0, float(self_destruct_delay_s))
+    prev_sigterm = None
+    sigterm = getattr(signal, "SIGTERM", None)
+    if sigterm is not None:
+        try:
+            prev_sigterm = signal.signal(sigterm, lambda _s, _f: (_ for _ in ()).throw(SystemExit(0)))
+        except (OSError, ValueError):
+            prev_sigterm = None
+    try:
+        while True:
+            if watch_pid is not None and not _watched_pid_alive(watch_pid):
+                break
+            if auto_close:
+                remaining = deadline - time.time()
+                if remaining <= 0:
+                    break
+                time.sleep(min(0.25, remaining))
+            else:
+                time.sleep(0.25)
+    except (KeyboardInterrupt, SystemExit):
+        pass
+    finally:
+        if sigterm is not None and prev_sigterm is not None:
+            try:
+                signal.signal(sigterm, prev_sigterm)
+            except (OSError, ValueError):
+                pass
+        _stop_watched_pid(watch_pid)
+
+
 class TimerApp:
     def __init__(
         self,
@@ -37,12 +109,14 @@ class TimerApp:
         started: float | None = None,
         auto_close: bool = True,
         self_destruct_delay_s: float = 0.0,
+        watch_pid: int | None = None,
     ):
         self.root = root
         self.name = name or self._detect_name()
         self.duration_s = float(duration_s)
         self.started = float(started) if started is not None else time.time()
         self.auto_close = auto_close
+        self.watch_pid = watch_pid
         try:
             self.self_destruct_delay_s = max(0.0, float(self_destruct_delay_s))
         except (TypeError, ValueError):
@@ -95,7 +169,7 @@ class TimerApp:
 
         self.tray_btn = tk.Button(
             btn_row,
-            text="🗕 HIDE TO TRAY",
+            text="🗕 HIDE TO TRAY" if sys.platform == "win32" else "MINIMIZE",
             command=self.hide_to_tray,
             bg=PANEL_COLOR,
             fg=ACCENT_COLOR,
@@ -111,8 +185,13 @@ class TimerApp:
         self.tray_btn.pack(side="left", padx=4)
 
         # Tip / minimize note
+        tip_text = (
+            "Keep open or in tray. Close window to stop quest."
+            if sys.platform == "win32"
+            else "Keep open or minimized. Close window to stop quest."
+        )
         self.tip_label = tk.Label(
-            root, text="Keep open or in tray. Close window to stop quest.",
+            root, text=tip_text,
             font=("Segoe UI", 8), fg=MUTED_COLOR, bg=BG_COLOR,
         )
         self.tip_label.pack(side="bottom", pady=(0, 8))
@@ -130,6 +209,9 @@ class TimerApp:
         return "Game"
 
     def _tick(self):
+        if self.watch_pid is not None and not _watched_pid_alive(self.watch_pid):
+            self.stop_and_exit()
+            return
         elapsed = time.time() - self.started
         remaining = max(0, int(self.duration_s - elapsed))
         self.remaining = remaining
@@ -146,6 +228,8 @@ class TimerApp:
             self.timer_label.config(fg=DONE_COLOR)
             if not self.auto_close:
                 self.status_label.config(text="✓ Quest time complete (keep open if needed)", fg=ACCENT_COLOR)
+                if self.watch_pid is not None:
+                    self.root.after(1000, self._tick)
             elif self.self_destruct_delay_s > 0:
                 eff = self.duration_s + self.self_destruct_delay_s - elapsed
                 if eff > 0:
@@ -207,6 +291,7 @@ class TimerApp:
 
     def stop_and_exit(self):
         """Cleanly destroy window and exit."""
+        _stop_watched_pid(self.watch_pid)
         if self.tray:
             self.tray.stop()
             self.tray = None
@@ -224,6 +309,7 @@ def run_timer():
     started = None
     auto_close = True
     self_destruct_delay_s = 0.0
+    watch_pid = None
 
     try:
         from . import config
@@ -258,20 +344,22 @@ def run_timer():
                 self_destruct_delay_s = max(0.0, float(sys.argv[i + 1]))
             except ValueError:
                 pass
+        elif arg == "--watch-pid" and i + 1 < len(sys.argv):
+            try:
+                watch_pid = int(sys.argv[i + 1])
+            except ValueError:
+                pass
 
     if tk is None:
-        start_ts = started if started is not None else time.time()
-        deadline = start_ts + duration_s + self_destruct_delay_s
-        try:
-            while True:
-                if auto_close and time.time() >= deadline:
-                    break
-                time.sleep(0.5)
-        except KeyboardInterrupt:
-            pass
+        _run_headless_fallback(duration_s, started, auto_close, self_destruct_delay_s, watch_pid)
         return
 
-    root = tk.Tk()
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        _run_headless_fallback(duration_s, started, auto_close, self_destruct_delay_s, watch_pid)
+        return
     TimerApp(root, name=name, duration_s=duration_s, started=started,
-             auto_close=auto_close, self_destruct_delay_s=self_destruct_delay_s)
+             auto_close=auto_close, self_destruct_delay_s=self_destruct_delay_s,
+             watch_pid=watch_pid)
     root.mainloop()

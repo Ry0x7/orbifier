@@ -528,3 +528,43 @@ class TestLinuxSteamSupport:
 
         monkeypatch.setattr(steam.sys, "platform", "win32")
         assert steam.executable_path(tmp_path, "my_game") == tmp_path.resolve() / "my_game.exe"
+
+    def test_pick_linux_exe_prefers_native_binary_over_shell_and_skips_bad_entries(self):
+        launch = {
+            "0": {"executable": "game.exe", "config": {"oslist": "windows"}},
+            "1": {"executable": "start.sh", "config": {"oslist": "linux"}},
+            "2": {"executable": "game_be.x86_64", "config": {"oslist": "linux"}},
+            "3": {"executable": "bin/linuxsteamrt64/cs2", "config": {"oslist": "linux"}},
+            "4": {"executable": "link2ea://launch", "config": {"oslist": "linux"}},
+        }
+        assert steam._pick_linux_exe(launch) == "bin/linuxsteamrt64/cs2"
+
+        sh_only = {"0": {"executable": "run.sh", "config": {"oslist": "linux"}}}
+        assert steam._pick_linux_exe(sh_only) == "run.sh"
+
+    def test_fetch_steam_app_info_linux_prefers_linux_then_falls_back(self, monkeypatch):
+        monkeypatch.setattr(steam.sys, "platform", "linux")
+        monkeypatch.setattr(steam, "loading_animation", lambda *a: None)
+
+        # Native Linux binary preferred over Windows exe
+        monkeypatch.setattr(steam, "fetch_json", lambda *a: {
+            "data": {"730": {"common": {"name": "Counter-Strike 2"},
+                "config": {"installdir": "Counter-Strike Global Offensive", "launch": {
+                    "0": {"executable": r"game\bin\win64\cs2.exe", "config": {"oslist": "windows"}},
+                    "1": {"executable": "game/bin/linuxsteamrt64/cs2", "config": {"oslist": "linux"}},
+                }}}}})
+        assert steam.fetch_steam_app_info(730)["executable"] == "game/bin/linuxsteamrt64/cs2"
+
+        # Proton/Windows-only game falls back to Windows .exe
+        monkeypatch.setattr(steam, "fetch_json", lambda *a: {
+            "data": {"553850": {"common": {"name": "HELLDIVERS 2"},
+                "config": {"installdir": "Helldivers 2", "launch": {
+                    "0": {"executable": r"bin\helldivers2.exe", "config": {"oslist": "windows"}},
+                }}}}})
+        assert steam.fetch_steam_app_info(553850)["executable"] == "bin/helldivers2.exe"
+
+        # No launch entries -> installdir without forced .exe on Linux
+        monkeypatch.setattr(steam, "fetch_json", lambda *a: {
+            "data": {"999002": {"common": {"name": "Indie Game"},
+                "config": {"installdir": "Indie Game", "launch": {}}}}})
+        assert steam.fetch_steam_app_info(999002)["executable"] == "Indie Game"

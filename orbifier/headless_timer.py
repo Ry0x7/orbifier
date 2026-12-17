@@ -28,6 +28,7 @@ HEADLESS_TIMER_PYW_CODE = r'''# Orbifier headless fake game process: off-screen 
 import json
 import math
 import os
+import signal
 import sys
 import tempfile
 import time
@@ -175,20 +176,30 @@ def parse_args(argv=None):
 def _pid_alive(pid):
     try:
         os.kill(pid, 0)
-        return True
     except ProcessLookupError:
         return False
     except PermissionError:
         return True
     except OSError:
         return False
+    if sys.platform.startswith("linux"):
+        try:
+            stat_text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="ignore")
+            rparen = stat_text.rfind(")")
+            if rparen != -1:
+                fields = stat_text[rparen + 2:].split()
+                if fields and fields[0] in ("Z", "X"):
+                    return False
+        except OSError:
+            pass
+    return True
 
 
 def _stop_pid(pid):
     if pid is None:
         return
     try:
-        os.kill(pid, 15)
+        os.kill(pid, getattr(signal, "SIGTERM", 15))
     except OSError:
         pass
 
@@ -196,15 +207,27 @@ def _stop_pid(pid):
 def _set_linux_proc_name(name):
     if not sys.platform.startswith("linux") or not name:
         return
-    try:
-        sys.argv[0] = name
-    except Exception:
-        pass
+    clean = str(name).replace("\x00", "")
+    encoded = clean.encode("utf-8", errors="ignore")[:15]
+    encoded = encoded.decode("utf-8", errors="ignore").encode("utf-8")
+    if not encoded:
+        return
     try:
         import ctypes
-        libc = ctypes.CDLL("libc.so.6", use_errno=True)
+        libc = ctypes.CDLL(None, use_errno=True)
+        if not hasattr(libc, "prctl"):
+            libc = ctypes.CDLL("libc.so.6", use_errno=True)
+        prctl = libc.prctl
+        prctl.argtypes = [
+            ctypes.c_int,
+            ctypes.c_char_p,
+            ctypes.c_ulong,
+            ctypes.c_ulong,
+            ctypes.c_ulong,
+        ]
+        prctl.restype = ctypes.c_int
         PR_SET_NAME = 15
-        libc.prctl(PR_SET_NAME, name.encode("utf-8", errors="ignore")[:15], 0, 0, 0)
+        prctl(PR_SET_NAME, encoded, 0, 0, 0)
     except Exception:
         pass
 
@@ -355,15 +378,31 @@ def main(argv=None):
     next_wait = make_next_wait(settings)
     if sys.platform == "win32":
         return _run_window("Orbifier - " + settings["name"], next_wait)
-    _set_linux_proc_name(settings["name"])
+    watch_pid = settings.get("watch_pid")
+    if watch_pid is None:
+        _set_linux_proc_name(settings["name"])
+    prev_sigterm = None
+    sigterm = getattr(signal, "SIGTERM", None)
+    if sigterm is not None:
+        try:
+            prev_sigterm = signal.signal(sigterm, lambda _s, _f: (_ for _ in ()).throw(SystemExit(0)))
+        except (OSError, ValueError):
+            prev_sigterm = None
     try:
         while True:
             wait = next_wait()
             if wait is None:
                 return 0
             time.sleep(wait)
+    except (KeyboardInterrupt, SystemExit):
+        return 0
     finally:
-        _stop_pid(settings.get("watch_pid"))
+        if sigterm is not None and prev_sigterm is not None:
+            try:
+                signal.signal(sigterm, prev_sigterm)
+            except (OSError, ValueError):
+                pass
+        _stop_pid(watch_pid)
 
 
 if __name__ == "__main__":
@@ -383,6 +422,8 @@ parse_args = _script["parse_args"]
 make_next_wait = _script["make_next_wait"]
 read_control_state = _script["read_control_state"]
 write_control_state = _script["write_control_state"]
+_pid_alive = _script["_pid_alive"]
+_set_linux_proc_name = _script["_set_linux_proc_name"]
 
 
 def run_headless_timer(argv=None) -> int:

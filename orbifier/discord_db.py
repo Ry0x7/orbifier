@@ -30,7 +30,7 @@ _SKIP_EXE_PATTERNS = (
     'redist', 'prereq', 'bootstrap', 'artbook', 'soundtrack', 'advguide',
 )
 _SKIP_EXE_TOKEN_RE = re.compile(
-    r"(?<![a-z0-9])eac(?![a-z0-9])|[_-]be(?:\.exe)?$",
+    r"(?<![a-z0-9])eac(?![a-z0-9])|[_-]be(?:\.(?:exe|x86_64|x86|bin|sh))?$",
     re.IGNORECASE,
 )
 # Secondary/non-default executables: deprioritized below clean main-game exes,
@@ -173,10 +173,23 @@ class DiscordGamesDB:
     # ── executable helpers ────────────────────────────────────────────────────
     _SKIP_EXE_PATTERNS = list(_SKIP_EXE_PATTERNS)
 
+    @staticmethod
+    def _preferred_os_order() -> tuple[str, ...]:
+        if sys.platform.startswith("linux"):
+            return ("linux", "win32")
+        if sys.platform == "darwin":
+            return ("darwin", "win32")
+        return ("win32",)
+
     def _filter_win32_exes(self, game: dict, skip_patterns: bool = True) -> list:
+        os_order = self._preferred_os_order()
+        os_rank_map = {os_name: rank for rank, os_name in enumerate(os_order)}
         candidates, seen = [], set()
         for idx, exe in enumerate(game.get('executables', [])):
-            if not isinstance(exe, dict) or exe.get('os') != 'win32':
+            if not isinstance(exe, dict):
+                continue
+            os_rank = os_rank_map.get(exe.get('os'))
+            if os_rank is None:
                 continue
             name = exe.get('name', '')
             if name.startswith('>'):
@@ -192,17 +205,17 @@ class DiscordGamesDB:
             seen.add(key)
             if skip_patterns:
                 rank = (
+                    os_rank,
                     bool(exe.get('arguments')),
                     is_secondary_exe(name),
                     idx,
                 )
                 candidates.append((rank, name))
             else:
-                candidates.append((idx, name))
+                candidates.append(((os_rank, idx), name))
 
         if candidates:
-            if skip_patterns:
-                candidates.sort(key=lambda item: item[0])
+            candidates.sort(key=lambda item: item[0])
             return [name for _, name in candidates]
 
         known = KNOWN_DISCORD_EXECUTABLES.get(str(game.get('id', '')))
@@ -271,7 +284,7 @@ def _pick_discord_game(db: DiscordGamesDB, query: str) -> tuple[dict | None, str
     for idx, game in enumerate(matches, 1):
         name = game.get('name', 'Unknown')
         game_id = game.get('id', 'N/A')
-        exe = db.get_win32_executable(game) or "no win32 exe"
+        exe = db.get_win32_executable(game) or ("no win32 exe" if sys.platform == "win32" else "no executable")
         print(
             f"  {Colors.BOLD}{Colors.CYAN}{idx:2d}.{Colors.RESET} "
             f"{Colors.WHITE}{name}{Colors.RESET} "
@@ -309,8 +322,11 @@ def _resolve_discord_exe(db: DiscordGamesDB, game: dict) -> str | None:
     exe_name = db.get_win32_executable(game)
     if exe_name:
         return exe_name
-    print_color("\n[!] No Windows executable for this game. "
-                "It may not have a Windows build.", Colors.YELLOW)
+    if sys.platform == "win32":
+        print_color("\n[!] No Windows executable for this game. "
+                    "It may not have a Windows build.", Colors.YELLOW)
+    else:
+        print_color("\n[!] No executable found for this game in Discord's database.", Colors.YELLOW)
     exe_name = input(f"{Colors.BOLD}Executable name{Colors.RESET} (blank to cancel): ").strip()
     if not exe_name:
         print_color("[!] Launch cancelled.", Colors.YELLOW)

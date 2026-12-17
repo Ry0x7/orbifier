@@ -213,16 +213,69 @@ def _pick_windows_exe(launch: dict) -> str | None:
     return candidates[0][1]
 
 
+def _iter_linux_launch_exes(launch: dict):
+    """Yield (normalized_exe, entry) for Linux launch entries in numeric order."""
+    if not isinstance(launch, dict):
+        return
+    for key in sorted(launch.keys(), key=_launch_sort_key):
+        entry = launch[key]
+        if not isinstance(entry, dict):
+            continue
+        cfg = entry.get("config")
+        if not isinstance(cfg, dict):
+            cfg = {}
+        oslist = str(cfg.get("oslist", "") or "").lower()
+        if "linux" not in oslist:
+            continue
+        exe = str(entry.get("executable", "") or "").strip()
+        lower = exe.lower()
+        if not exe or "://" in exe or lower.endswith((".app", ".bat", ".cmd", ".exe")):
+            continue
+        yield exe.replace("\\", "/"), entry
+
+
+def _pick_linux_exe(launch: dict) -> str | None:
+    """Return the best native Linux executable from a SteamCMD launch dict.
+
+    Skips launchers, anti-cheat bootstrappers, installers, crash handlers, and
+    non-game tools/extras; ranks native binaries ahead of shell wrappers (.sh).
+    """
+    candidates = []
+    for idx, (exe, entry) in enumerate(_iter_linux_launch_exes(launch)):
+        launch_type = str(entry.get("type", "") or "").lower()
+        if launch_type in _SKIP_LAUNCH_TYPES or is_skipped_exe(exe):
+            continue
+        cfg = entry.get("config") if isinstance(entry.get("config"), dict) else {}
+        rank = (
+            bool(cfg.get("ownsdlc")),
+            bool(cfg.get("betakey")),
+            is_secondary_exe(exe),
+            exe.lower().endswith(".sh"),
+            launch_type not in ("", "default"),
+            idx,
+        )
+        candidates.append((rank, exe))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0])
+    return candidates[0][1]
+
+
 def _exe_from_launcher_name(launch: dict, installdir: str, name: str) -> str | None:
-    """Derive `<Game>.exe` from a matching `<Game>Launcher.exe` when SteamCMD
-    only lists a launcher (e.g. `MarathonLauncher.exe` -> `Marathon.exe`)."""
-    for exe, _entry in _iter_windows_launch_exes(launch):
+    """Derive `<Game>.exe` (or `<Game>` on Linux) from a matching launcher entry."""
+    entries = (
+        list(_iter_linux_launch_exes(launch)) + list(_iter_windows_launch_exes(launch))
+        if sys.platform.startswith("linux")
+        else list(_iter_windows_launch_exes(launch))
+    )
+    for exe, _entry in entries:
         base = exe.rsplit("/", 1)[-1]
-        stem = base[:-4]
+        is_exe = base.lower().endswith(".exe")
+        stem = base[:-4] if is_exe else base
         stripped = _LAUNCHER_SUFFIX_RE.sub("", stem).strip(" _-.")
         if not stripped or stripped.lower() == stem.lower():
             continue
-        candidate = f"{stripped}.exe"
+        candidate = f"{stripped}.exe" if is_exe else stripped
         if is_skipped_exe(candidate):
             continue
         if (textmatch.match_score(stripped, installdir) != textmatch.NO_MATCH
@@ -310,6 +363,13 @@ def fetch_steam_app_info(appid: int, *, quiet: bool = False) -> dict | None:
         known      = known_steam_app(appid)
         if known:
             executable = known["executable"]
+        elif sys.platform.startswith("linux"):
+            executable = (
+                _pick_linux_exe(launch)
+                or _pick_windows_exe(launch)
+                or _exe_from_launcher_name(launch, installdir, name)
+                or sanitize_installdir(installdir)
+            )
         else:
             executable = (
                 _pick_windows_exe(launch)
@@ -731,10 +791,12 @@ def _prompt_app_info_manually(appid: int) -> dict:
     """Fallback: ask user to type Steam app info."""
     print_color("[!] Could not fetch Steam app info.", Colors.YELLOW)
     print_color("[*] Enter the details manually:", Colors.CYAN)
+    default_exe = "Game.exe" if sys.platform == "win32" else "Game"
+    exe_example = "Bin/Game.exe" if sys.platform == "win32" else "bin/game or Game.exe"
     return {
         "name":       input(f"  {Colors.BOLD}Game name{Colors.RESET}: ").strip() or f"App {appid}",
         "installdir": input(f"  {Colors.BOLD}Install folder{Colors.RESET} (under steamapps/common): ").strip() or f"App{appid}",
-        "executable": input(f"  {Colors.BOLD}Executable{Colors.RESET} (for example, Bin/Game.exe): ").strip() or "Game.exe",
+        "executable": input(f"  {Colors.BOLD}Executable{Colors.RESET} (for example, {exe_example}): ").strip() or default_exe,
         "depot_id":   None,
     }
 

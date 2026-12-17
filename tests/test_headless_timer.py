@@ -587,3 +587,61 @@ def test_source_runtime_problem_headless_does_not_require_tk(tmp_path, monkeypat
 
     assert faker._source_runtime_problem(require_tk=False) is None
     assert faker._source_runtime_problem(require_tk=True) is not None
+
+
+def test_set_linux_proc_name_sets_prctl_argtypes_and_preserves_argv(monkeypatch):
+    import ctypes
+
+    calls = []
+
+    class FakePrctl:
+        argtypes = None
+        restype = None
+
+        def __call__(self, *args):
+            calls.append(args)
+            return 0
+
+    fake_prctl = FakePrctl()
+
+    class FakeLibc:
+        prctl = fake_prctl
+
+    monkeypatch.setattr(headless_timer._script["sys"], "platform", "linux")
+    monkeypatch.setattr(ctypes, "CDLL", lambda name, use_errno=False: FakeLibc())
+    original_argv0 = sys.argv[0]
+
+    # Include NUL byte and multi-byte UTF-8 characters crossing the 15-byte limit
+    headless_timer._set_linux_proc_name("Game\x00Nameééééééé")
+
+    assert sys.argv[0] == original_argv0
+    assert fake_prctl.argtypes == [
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_ulong,
+        ctypes.c_ulong,
+        ctypes.c_ulong,
+    ]
+    assert fake_prctl.restype is ctypes.c_int
+    assert len(calls) == 1
+    option, name_bytes, a3, a4, a5 = calls[0]
+    assert option == 15
+    assert isinstance(name_bytes, bytes)
+    assert b"\x00" not in name_bytes
+    assert len(name_bytes) <= 15
+    name_bytes.decode("utf-8")  # valid UTF-8, not truncated mid-codepoint
+    assert (a3, a4, a5) == (0, 0, 0)
+
+
+def test_headless_main_skips_proc_naming_when_watching_decoy(monkeypatch):
+    named = []
+    stopped = []
+    monkeypatch.setattr(headless_timer._script["sys"], "platform", "linux")
+    monkeypatch.setitem(headless_timer._script, "_set_linux_proc_name", lambda n: named.append(n))
+    monkeypatch.setitem(headless_timer._script, "_pid_alive", lambda pid: False)
+    monkeypatch.setitem(headless_timer._script, "_stop_pid", lambda pid: stopped.append(pid))
+
+    rc = headless_timer.run_headless_timer(["--name", "DecoyGame", "--watch-pid", "5555"])
+    assert rc == 0
+    assert named == []
+    assert stopped == [5555]
