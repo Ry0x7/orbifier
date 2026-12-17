@@ -398,3 +398,62 @@ class TestQuestTracker:
         }]
         assert not cf.exists()
         assert exe.exists()
+
+
+class TestStopProcessNonWindows:
+    def test_stop_process_terminates_without_taskkill_on_linux(self, monkeypatch):
+        from orbifier import quests
+
+        monkeypatch.setattr(quests.sys, "platform", "linux")
+        events = []
+
+        class Proc:
+            pid = 999999
+
+            def poll(self):
+                return None
+
+            def terminate(self):
+                events.append("terminate")
+
+            def wait(self, timeout=None):
+                events.append(("wait", timeout))
+                return 0
+
+            def kill(self):
+                events.append("kill")
+
+        monkeypatch.setattr(
+            quests.subprocess,
+            "run",
+            lambda *a, **kw: (_ for _ in ()).throw(AssertionError("taskkill must not run on Linux")),
+        )
+        quests.stop_process(Proc(), kill_after=0.5)
+        assert events == ["terminate", ("wait", 0.5)]
+
+    def test_stop_process_falls_back_to_kill_on_wait_timeout(self, monkeypatch):
+        from orbifier import quests
+
+        monkeypatch.setattr(quests.sys, "platform", "linux")
+        events = []
+
+        class Proc:
+            pid = 999999
+
+            def poll(self):
+                return None
+
+            def terminate(self):
+                events.append("terminate")
+
+            def wait(self, timeout=None):
+                events.append(("wait", timeout))
+                if "kill" not in events:
+                    raise TimeoutError("still alive")
+                return -9
+
+            def kill(self):
+                events.append("kill")
+
+        quests.stop_process(Proc(), kill_after=0.2)
+        assert events == ["terminate", ("wait", 0.2), "kill", ("wait", 0.2)]
