@@ -350,7 +350,13 @@ def test_stop_pid_graceful_control_file_skips_force_kill(tmp_path, monkeypatch):
         "_terminate_windows_process_tree",
         lambda *a, **kw: (kill_calls.append((a, kw)), True)[1],
     )
-    monkeypatch.setattr(session_store.os, "kill", lambda *a, **kw: kill_calls.append((a, kw)))
+    monkeypatch.setattr(
+        session_store.os,
+        "kill",
+        lambda pid, sig=0, *a, **kw: (
+            kill_calls.append(((pid, sig, *a), kw)) if sig != 0 else None
+        ),
+    )
     # Alive check sees stop=True has been written and reports exited
     monkeypatch.setattr(session_store, "is_pid_alive", lambda pid: False)
 
@@ -377,7 +383,13 @@ def test_pid_reuse_mismatch_blocks_alive_and_stop(tmp_path, monkeypatch):
         "_terminate_windows_process_tree",
         lambda *a, **kw: (kill_calls.append((a, kw)), True)[1],
     )
-    monkeypatch.setattr(session_store.os, "kill", lambda *a, **kw: kill_calls.append((a, kw)))
+    monkeypatch.setattr(
+        session_store.os,
+        "kill",
+        lambda pid, sig=0, *a, **kw: (
+            kill_calls.append(((pid, sig, *a), kw)) if sig != 0 else None
+        ),
+    )
 
     # 1. Wrong process creation time -> not a match and stop_pid refuses to kill
     if live_ct is not None:
