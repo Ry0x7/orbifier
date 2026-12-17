@@ -42,12 +42,13 @@ DONE_COLOR    = "#ff6b8b"
 DEFAULT_MINS  = 15
 
 class TimerApp:
-    def __init__(self, root, name="", duration_s=DEFAULT_MINS * 60, started=None, auto_close=True, self_destruct_delay_s=0.0):
+    def __init__(self, root, name="", duration_s=DEFAULT_MINS * 60, started=None, auto_close=True, self_destruct_delay_s=0.0, watch_pid=None):
         self.root = root
         self.name = name or self._detect_name()
         self.duration_s = float(duration_s)
         self.started = float(started) if started is not None else time.time()
         self.auto_close = auto_close
+        self.watch_pid = watch_pid
         try:
             self.self_destruct_delay_s = max(0.0, float(self_destruct_delay_s))
         except (TypeError, ValueError):
@@ -129,6 +130,9 @@ class TimerApp:
         return "Game"
 
     def _tick(self):
+        if self.watch_pid is not None and not self._watched_pid_alive():
+            self.stop_and_exit()
+            return
         elapsed = time.time() - self.started
         remaining = max(0, int(self.duration_s - elapsed))
         self.remaining = remaining
@@ -191,7 +195,29 @@ class TimerApp:
         self.root.lift()
         self.root.focus_force()
 
+    def _watched_pid_alive(self):
+        if self.watch_pid is None:
+            return True
+        try:
+            os.kill(self.watch_pid, 0)
+            return True
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        except OSError:
+            return False
+
+    def _stop_watched_pid(self):
+        if self.watch_pid is None:
+            return
+        try:
+            os.kill(self.watch_pid, 15)
+        except OSError:
+            pass
+
     def stop_and_exit(self):
+        self._stop_watched_pid()
         if self.tray:
             self.tray.stop()
             self.tray = None
@@ -206,6 +232,7 @@ duration_s = float(DEFAULT_MINS * 60)
 started = None
 auto_close = True
 self_destruct_delay_s = 0.0
+watch_pid = None
 
 for i, arg in enumerate(sys.argv):
     if arg == "--name" and i + 1 < len(sys.argv):
@@ -227,9 +254,14 @@ for i, arg in enumerate(sys.argv):
             self_destruct_delay_s = max(0.0, float(sys.argv[i + 1]))
         except ValueError:
             pass
+    elif arg == "--watch-pid" and i + 1 < len(sys.argv):
+        try:
+            watch_pid = int(sys.argv[i + 1])
+        except ValueError:
+            pass
 
 root = tk.Tk()
-TimerApp(root, name=name, duration_s=duration_s, started=started, auto_close=auto_close, self_destruct_delay_s=self_destruct_delay_s)
+TimerApp(root, name=name, duration_s=duration_s, started=started, auto_close=auto_close, self_destruct_delay_s=self_destruct_delay_s, watch_pid=watch_pid)
 root.mainloop()
 '''
 
@@ -257,6 +289,15 @@ def _find_source_exe() -> Path:
     """Find the executable to copy for fake game processes."""
     if _is_frozen():
         return Path(sys.executable)  # copy ourselves
+
+    if sys.platform != "win32":
+        sleep_bin = shutil.which("sleep")
+        if sleep_bin:
+            return Path(sleep_bin)
+        for fallback in (Path("/bin/sleep"), Path("/usr/bin/sleep")):
+            if fallback.is_file():
+                return fallback
+        return Path("/bin/sleep")
 
     # Source mode: prefer pythonw.exe (no console window). The Windows Store
     # exposes app-execution aliases that exist but cannot be opened, so check
@@ -327,6 +368,8 @@ def _version_key(name: str, prefix: str) -> tuple[int, ...] | None:
 
 def _source_tcl_dirs() -> tuple[Path | None, Path | None]:
     """Locate the Tcl and Tk script libraries used by this interpreter."""
+    if sys.platform != "win32":
+        return (None, None)
     root = Path(sys.base_prefix) / "tcl"
 
     def newest(prefix: str) -> Path | None:
@@ -418,6 +461,8 @@ def _runtime_dir_ready(runtime_dir: Path, require_tk: bool = True) -> bool:
 
 def _local_tcl_dirs(runtime_dir: Path) -> tuple[Path | None, Path | None]:
     """Locate the Tcl/Tk script libraries inside a copied runtime folder."""
+    if sys.platform != "win32":
+        return (None, None)
     root = Path(runtime_dir) / TCL_HELPER_DIR
 
     def newest(prefix: str) -> Path | None:
@@ -460,6 +505,8 @@ def _ensure_source_runtime(parent: Path, require_tk: bool = True) -> list[Path]:
 
     Returns the paths this call created.
     """
+    if sys.platform != "win32":
+        return []
     runtime_dir = _source_runtime_dir(parent)
     ready = (
         _runtime_dir_ready(runtime_dir)
@@ -547,8 +594,16 @@ def _is_owned_helper(path: Path) -> bool:
 def _other_exe_remains(parent: Path) -> bool:
     """True if *parent* still holds any fake-game executable."""
     try:
-        return any(path.is_file() and path.suffix.lower() == ".exe"
-                   for path in Path(parent).iterdir())
+        if sys.platform == "win32":
+            return any(path.is_file() and path.suffix.lower() == ".exe"
+                       for path in Path(parent).iterdir())
+        helper_names = {TIMER_SCRIPT, HEADLESS_TIMER_SCRIPT, PYVENV_CFG}
+        return any(
+            path.is_file()
+            and path.name not in helper_names
+            and (path.suffix.lower() == ".exe" or os.access(path, os.X_OK))
+            for path in Path(parent).iterdir()
+        )
     except OSError:
         return True
 
@@ -653,12 +708,13 @@ class GameFaker:
         self, parent: Path, created: list[Path], *, headless: bool = False
     ) -> None:
         """Write the venv config and timer script the copied exe needs."""
-        pyvenv = parent / PYVENV_CFG
-        if not pyvenv.exists():
-            text = _source_pyvenv_text()
-            if text is not None:
-                pyvenv.write_text(text, encoding="utf-8")
-                created.append(pyvenv)
+        if sys.platform == "win32":
+            pyvenv = parent / PYVENV_CFG
+            if not pyvenv.exists():
+                text = _source_pyvenv_text()
+                if text is not None:
+                    pyvenv.write_text(text, encoding="utf-8")
+                    created.append(pyvenv)
 
         script_name = HEADLESS_TIMER_SCRIPT if headless else TIMER_SCRIPT
         script_code = HEADLESS_TIMER_PYW_CODE if headless else _TIMER_PYW_CODE
@@ -708,6 +764,8 @@ class GameFaker:
             if target_path.exists() and target_path.is_dir():
                 shutil.rmtree(target_path)
             os.replace(staging, target_path)
+            if sys.platform != "win32":
+                os.chmod(target_path, 0o755)
             staging = None
             wrote_target = True
 
@@ -899,6 +957,7 @@ class GameFaker:
             if control_file is not None:
                 args.extend(["--control-file", str(control_file)])
 
+            watcher = None
             env = None if self._frozen else (
                 _source_launch_env(exe_path, require_tk=False)
                 if use_headless else _source_launch_env(exe_path)
@@ -911,6 +970,34 @@ class GameFaker:
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                     stdin=subprocess.DEVNULL,
+                    env=env,
+                )
+            elif not self._frozen:
+                proc = subprocess.Popen(
+                    [str(exe_path), "infinity"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+                watcher_args = [
+                    sys.executable,
+                    str(timer_script),
+                    "--name", game_name,
+                    "--duration", dur_str,
+                    "--started", start_str,
+                    "--auto-close", close_flag,
+                    "--self-destruct-delay", delay_str,
+                    "--watch-pid", str(proc.pid),
+                ]
+                if control_file is not None:
+                    watcher_args.extend(["--control-file", str(control_file)])
+                watcher = subprocess.Popen(
+                    watcher_args,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL,
+                    start_new_session=True,
                     env=env,
                 )
             else:
@@ -933,6 +1020,11 @@ class GameFaker:
             deadline = time.monotonic() + wait_grace
             while time.monotonic() < deadline:
                 if proc.poll() is not None:
+                    if watcher is not None:
+                        try:
+                            watcher.terminate()
+                        except Exception:
+                            pass
                     code = proc.returncode
                     print_color(
                         f"[!] Game process exited immediately (code {code}).",
