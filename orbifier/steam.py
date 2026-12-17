@@ -26,9 +26,24 @@ except ImportError:
 
 # ── Registry helpers ──────────────────────────────────────────────────────────
 
+def _linux_steam_candidates() -> list[Path]:
+    """Return standard Steam installation roots on Linux."""
+    return [
+        Path("~/.steam/steam").expanduser(),
+        Path("~/.local/share/Steam").expanduser(),
+        Path("~/.var/app/com.valvesoftware.Steam/.local/share/Steam").expanduser(),
+        Path("~/snap/steam/common/.local/share/Steam").expanduser(),
+    ]
+
+
 def get_steam_path() -> Path | None:
-    """Read Steam installation path from Windows registry."""
-    if sys.platform != 'win32' or _winreg is None:
+    """Read Steam installation path from Windows registry or Linux standard paths."""
+    if sys.platform != 'win32':
+        for candidate in _linux_steam_candidates():
+            if (candidate / "steamapps").is_dir() or (candidate / "config").is_dir():
+                return candidate
+        return None
+    if _winreg is None:
         return None
     try:
         key = _winreg.OpenKey(_winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam")
@@ -40,9 +55,67 @@ def get_steam_path() -> Path | None:
         return fallback if fallback.exists() else None
 
 
+def _parse_loginusers_vdf(vdf_path: Path) -> str:
+    """Return the most recent SteamID64 from config/loginusers.vdf, or '0'."""
+    try:
+        text = vdf_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return "0"
+
+    users: list[tuple[bool, int, str]] = []
+    current_id: str | None = None
+    most_recent = False
+    timestamp = 0
+    brace_depth = 0
+
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line == "{":
+            brace_depth += 1
+            continue
+        if line == "}":
+            if brace_depth == 2 and current_id is not None:
+                users.append((most_recent, timestamp, current_id))
+                current_id = None
+                most_recent = False
+                timestamp = 0
+            brace_depth = max(0, brace_depth - 1)
+            continue
+
+        tokens = re.findall(r'"([^"]*)"', line)
+        if not tokens:
+            continue
+        if brace_depth == 1 and len(tokens) == 1 and tokens[0].isdigit() and len(tokens[0]) == 17:
+            current_id = tokens[0]
+            most_recent = False
+            timestamp = 0
+        elif brace_depth == 2 and current_id is not None and len(tokens) >= 2:
+            key_name = tokens[0].lower()
+            val = tokens[1]
+            if key_name == "mostrecent":
+                most_recent = val == "1"
+            elif key_name == "timestamp":
+                try:
+                    timestamp = int(val)
+                except ValueError:
+                    timestamp = 0
+
+    if not users:
+        return "0"
+    users.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return users[0][2]
+
+
 def get_steam_user_id() -> str:
-    """Read the currently logged-in Steam user ID from registry."""
-    if sys.platform != 'win32' or _winreg is None:
+    """Read the currently logged-in Steam user ID from registry or loginusers.vdf."""
+    if sys.platform != 'win32':
+        steam_path = get_steam_path()
+        if steam_path is None:
+            return "0"
+        return _parse_loginusers_vdf(steam_path / "config" / "loginusers.vdf")
+    if _winreg is None:
         return "0"
     try:
         key = _winreg.OpenKey(_winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam\ActiveProcess")
@@ -408,9 +481,14 @@ def generate_appmanifest(appid, name, installdir, steam_path, depot_id=None,
     if manifest_mode not in ("legacy", "installed"):
         raise ValueError("Choose installed or legacy manifest mode.")
     name = name.replace('"', "'").replace("\\", "/").replace("\n", " ").replace("\r", " ")
+    steam_root = get_steam_path() or steamapps_path(steam_path).parent
+    if sys.platform == "win32":
+        launcher = str(steam_root / "steam.exe").replace("/", "\\\\")
+    else:
+        launcher = str(steam_root / "steam.sh")
     acf_content = _ACF_TEMPLATE.format(
         appid=appid,
-        launcher=str((get_steam_path() or steamapps_path(steam_path).parent) / "steam.exe").replace("/", "\\\\"),
+        launcher=launcher,
         name=name.replace('"', "'"),
         installdir=sanitize_installdir(installdir),  # must match steam_fake_exe_path
         owner=get_steam_user_id(),
@@ -465,7 +543,7 @@ def executable_path(directory: Path, executable: str) -> Path:
              for p in raw.split("/") if p]
     if not parts or parts[-1] in (".", ".."):
         raise ValueError("Enter an executable filename (for example, fc27.exe).")
-    if not parts[-1].lower().endswith(".exe"):
+    if sys.platform == "win32" and not parts[-1].lower().endswith(".exe"):
         parts[-1] += ".exe"
     base = Path(directory).expanduser().resolve()
     target = base.joinpath(*parts).resolve()

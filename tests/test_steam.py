@@ -1,6 +1,7 @@
 """Tests for steam.py – pure functions only (no network calls)."""
 
 from pathlib import Path
+import sys
 import pytest
 from orbifier import faker, steam
 
@@ -24,20 +25,23 @@ class TestSanitize:
     def test_reserved_name(self):
         assert sanitize_installdir("CON") == "_CON"
 
-    def test_preserves_double_spaces(self):
+    def test_preserves_double_spaces(self, tmp_path):
         assert sanitize_installdir("Foo  Bar") == "Foo  Bar"
-        p = steam_fake_exe_path(Path("C:/Steam"), "Foo  Bar", "sub  dir/game.exe")
-        assert p == Path("C:/Steam/steamapps/common/Foo  Bar/sub  dir/game.exe")
+        steam_root = Path("C:/Steam") if sys.platform == "win32" else tmp_path / "Steam"
+        p = steam_fake_exe_path(steam_root, "Foo  Bar", "sub  dir/game.exe")
+        assert p == steam_root / "steamapps/common/Foo  Bar/sub  dir/game.exe"
 
     def test_invalid_char_replacement_does_not_collapse_existing_spaces(self):
         # invalid chars adjacent to spaces do not introduce extra collapsing
         assert sanitize_installdir("A:  B") == "A  B"
         assert sanitize_installdir("A :B") == "A B"
 
-    def test_fake_exe_path_valid(self):
-        p = steam_fake_exe_path(Path("C:/Steam"), "Call of Duty®: Modern Warfare™ 4", "Game.exe")
+    def test_fake_exe_path_valid(self, tmp_path):
+        steam_root = Path("C:/Steam") if sys.platform == "win32" else tmp_path / "Steam"
+        p = steam_fake_exe_path(steam_root, "Call of Duty®: Modern Warfare™ 4", "Game.exe")
         assert p.parent.name == "Call of Duty Modern Warfare 4"
-        assert ":" not in str(p)[2:]
+        tail = str(p)[len(str(steam_root)):]
+        assert ":" not in tail
 
 class TestManualSteamInfo:
     def test_builds_info_from_typed_values(self):
@@ -442,3 +446,85 @@ class TestCustomSteamSetup:
             },
         }
         assert _pick_windows_exe(launch) == "game.exe"
+
+
+class TestLinuxSteamSupport:
+    def test_get_steam_path_linux_picks_first_valid_candidate(self, tmp_path, monkeypatch):
+        missing = tmp_path / "missing"
+        empty_dir = tmp_path / "empty"
+        empty_dir.mkdir()
+        valid = tmp_path / "valid_steam"
+        (valid / "steamapps").mkdir(parents=True)
+
+        monkeypatch.setattr(steam.sys, "platform", "linux")
+        monkeypatch.setattr(steam, "_linux_steam_candidates", lambda: [missing, empty_dir, valid])
+        assert steam.get_steam_path() == valid
+
+    def test_get_steam_user_id_linux_parses_loginusers_vdf(self, tmp_path, monkeypatch):
+        steam_root = tmp_path / "Steam"
+        (steam_root / "config").mkdir(parents=True)
+        (steam_root / "config" / "loginusers.vdf").write_text(
+            '"users"\n'
+            '{\n'
+            '\t"76561198000000001"\n'
+            '\t{\n'
+            '\t\t"AccountName"\t\t"older"\n'
+            '\t\t"MostRecent"\t\t"0"\n'
+            '\t\t"Timestamp"\t\t"100"\n'
+            '\t}\n'
+            '\t"76561198000000002"\n'
+            '\t{\n'
+            '\t\t"AccountName"\t\t"active"\n'
+            '\t\t"MostRecent"\t\t"1"\n'
+            '\t\t"Timestamp"\t\t"50"\n'
+            '\t}\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(steam.sys, "platform", "linux")
+        monkeypatch.setattr(steam, "get_steam_path", lambda: steam_root)
+        assert steam.get_steam_user_id() == "76561198000000002"
+
+    def test_get_steam_user_id_linux_falls_back_to_highest_timestamp(self, tmp_path, monkeypatch):
+        steam_root = tmp_path / "Steam"
+        (steam_root / "config").mkdir(parents=True)
+        (steam_root / "config" / "loginusers.vdf").write_text(
+            '"users"\n'
+            '{\n'
+            '\t"76561198000000001"\n'
+            '\t{\n'
+            '\t\t"MostRecent"\t\t"0"\n'
+            '\t\t"Timestamp"\t\t"200"\n'
+            '\t}\n'
+            '\t"76561198000000002"\n'
+            '\t{\n'
+            '\t\t"MostRecent"\t\t"0"\n'
+            '\t\t"Timestamp"\t\t"150"\n'
+            '\t}\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(steam.sys, "platform", "linux")
+        monkeypatch.setattr(steam, "get_steam_path", lambda: steam_root)
+        assert steam.get_steam_user_id() == "76561198000000001"
+
+    def test_generate_appmanifest_uses_platform_launcher(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(steam, "get_steam_path", lambda: tmp_path)
+        monkeypatch.setattr(steam, "get_steam_user_id", lambda: "76561198000000002")
+
+        monkeypatch.setattr(steam.sys, "platform", "linux")
+        acf_linux = steam.generate_appmanifest(123, "Game", "GameDir", tmp_path, quiet=True)
+        assert f'"LauncherPath"\t\t"{tmp_path / "steam.sh"}"' in acf_linux.read_text(encoding="utf-8")
+
+        monkeypatch.setattr(steam.sys, "platform", "win32")
+        acf_win = steam.generate_appmanifest(123, "Game", "GameDir", tmp_path, quiet=True)
+        expected_win = str(tmp_path / "steam.exe").replace("/", "\\\\")
+        assert f'"LauncherPath"\t\t"{expected_win}"' in acf_win.read_text(encoding="utf-8")
+
+    def test_executable_path_does_not_force_exe_on_linux(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(steam.sys, "platform", "linux")
+        assert steam.executable_path(tmp_path, "my_game") == tmp_path.resolve() / "my_game"
+        assert steam.executable_path(tmp_path, "my_game.exe") == tmp_path.resolve() / "my_game.exe"
+
+        monkeypatch.setattr(steam.sys, "platform", "win32")
+        assert steam.executable_path(tmp_path, "my_game") == tmp_path.resolve() / "my_game.exe"
