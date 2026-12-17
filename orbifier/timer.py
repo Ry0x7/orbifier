@@ -11,8 +11,12 @@ import math
 import os
 import sys
 import time
-import tkinter as tk
 from pathlib import Path
+
+try:
+    import tkinter as tk
+except ImportError:
+    tk = None
 
 BG_COLOR      = "#0f101a"
 PANEL_COLOR   = "#161826"
@@ -27,7 +31,7 @@ DEFAULT_MINS  = 15
 class TimerApp:
     def __init__(
         self,
-        root: tk.Tk,
+        root: "tk.Tk",
         name: str = "",
         duration_s: float = DEFAULT_MINS * 60,
         started: float | None = None,
@@ -254,6 +258,18 @@ def run_timer():
                 self_destruct_delay_s = max(0.0, float(sys.argv[i + 1]))
             except ValueError:
                 pass
+
+    if tk is None:
+        start_ts = started if started is not None else time.time()
+        deadline = start_ts + duration_s + self_destruct_delay_s
+        try:
+            while True:
+                if auto_close and time.time() >= deadline:
+                    break
+                time.sleep(0.5)
+        except KeyboardInterrupt:
+            pass
+        return
 
     root = tk.Tk()
     TimerApp(root, name=name, duration_s=duration_s, started=started,
