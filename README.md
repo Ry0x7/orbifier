@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/Ry0x7/orbifier/releases/latest"><img src="https://img.shields.io/github/v/release/Ry0x7/orbifier" alt="release"/></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="license"/></a>
-  <img src="https://img.shields.io/badge/platform-Windows-blue" alt="platform"/>
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-blue" alt="platform"/>
   <a href="https://ko-fi.com/ry0x7"><img src="https://img.shields.io/badge/Ko--fi-support-FF5E5B?logo=ko-fi&logoColor=white" alt="Ko-fi"/></a>
 </p>
 
@@ -32,7 +32,13 @@ Discord works out what you're playing from the names of running programs. Orbifi
 ## Get it
 
 - **Prebuilt:** download from [Releases](https://github.com/Ry0x7/orbifier/releases) and run. `orbifier.exe` is the app with the CLI built in. `orbifier-cli.exe` is terminal only. Windows may warn that it's unsigned.
-- **From source:** run `run.bat` (needs Python 3). `run.bat --cli` opens the CLI.
+- **From source (Windows):** run `run.bat` (needs Python 3). `run.bat --cli` opens the CLI.
+- **From source (Linux):**
+  ```bash
+  python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
+  python orbifier.py --cli
+  ```
+  Source mode only on Linux (no packaged Linux binary yet).
 
 ## Use it
 

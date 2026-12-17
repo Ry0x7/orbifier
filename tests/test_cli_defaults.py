@@ -34,9 +34,21 @@ def _isolated_store(tmp_path):
 def test_launch_auto_close_uses_config(tmp_path, monkeypatch):
     exe = tmp_path / "Game.exe"
     exe.write_bytes(b"x")
+    launched = []
+
+    class RecordingPopen(FakePopen):
+        def __init__(self, args, **kwargs):
+            super().__init__(args, **kwargs)
+            launched.append(self)
+
     monkeypatch.setattr(config, "AUTO_CLOSE", False)
-    proc = _game(monkeypatch).launch_executable(exe)
-    assert proc.args[proc.args.index("--auto-close") + 1] == "0"
+    monkeypatch.setattr(faker.subprocess, "Popen", RecordingPopen)
+    monkeypatch.setattr(faker, "loading_animation", lambda *a, **k: None)
+    monkeypatch.setattr(faker, "print_color", lambda *a, **k: None)
+    proc = faker.GameFaker().launch_executable(exe, grace_s=0)
+    assert proc is not None
+    timer_proc = next(p for p in launched if "--auto-close" in p.args)
+    assert timer_proc.args[timer_proc.args.index("--auto-close") + 1] == "0"
 
 
 def test_menu_lists_the_quest_board(capsys):
