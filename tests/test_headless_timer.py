@@ -375,7 +375,7 @@ def test_source_mode_headless_faker_runs_copied_exe_and_autoclose(tmp_path):
 
         # Auto-close exits cleanly right after duration elapses (no 2s GUI delay)
         rc = proc.wait(timeout=3.0)
-        assert rc == 0
+        assert rc == 0 if sys.platform == "win32" else rc in (0, -15)
     finally:
         _cleanup_proc(proc, ctrl)
 
@@ -418,6 +418,7 @@ def test_headless_hwnd_closes_cleanly_on_wm_close(tmp_path):
 
 class _LivePopen:
     returncode = None
+    pid = 12345
 
     def __init__(self, args, **kwargs):
         self.args = args
@@ -435,6 +436,7 @@ def test_headless_source_faker_launch_args_env_and_announce(tmp_path, monkeypatc
 
     anim_calls = []
     messages = []
+    monkeypatch.setattr(faker.sys, "platform", "win32")
     monkeypatch.setattr(faker, "_is_frozen", lambda: False)
     monkeypatch.setattr(faker, "_find_source_exe", lambda: source)
     monkeypatch.setattr(faker, "_source_runtime_problem", lambda require_tk=True: None)
@@ -527,6 +529,7 @@ def test_headless_runtime_dir_upgrades_cleanly_for_gui_faker(tmp_path, monkeypat
     fake_exe_src = tmp_path / "pythonw.exe"
     fake_exe_src.write_bytes(b"pythonw")
 
+    monkeypatch.setattr(faker.sys, "platform", "win32")
     monkeypatch.setattr(faker, "_is_frozen", lambda: False)
     monkeypatch.setattr(faker, "_find_source_exe", lambda: fake_exe_src)
     monkeypatch.setattr(

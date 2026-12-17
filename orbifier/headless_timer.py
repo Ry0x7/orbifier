@@ -114,7 +114,8 @@ def parse_args(argv=None):
     """Launch settings from *argv* (default: sys.argv[1:]); unknown flags are ignored."""
     args = list(sys.argv[1:] if argv is None else argv)
     settings = {"name": "", "duration_s": DEFAULT_MINS * 60.0, "started": None,
-                "auto_close": True, "control_file": None, "self_destruct_delay_s": 0.0}
+                "auto_close": True, "control_file": None, "self_destruct_delay_s": 0.0,
+                "watch_pid": None}
     i = 0
     while i < len(args):
         flag = args[i]
@@ -150,6 +151,13 @@ def parse_args(argv=None):
                 settings["self_destruct_delay_s"] = _as_float(value, 0.0)
                 i += 2
                 continue
+            if flag == "--watch-pid":
+                try:
+                    settings["watch_pid"] = int(value)
+                except ValueError:
+                    pass
+                i += 2
+                continue
         i += 1
     if not settings["name"]:
         for candidate in (sys.argv[0] if sys.argv else "", sys.executable):
@@ -164,6 +172,43 @@ def parse_args(argv=None):
     return settings
 
 
+def _pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _stop_pid(pid):
+    if pid is None:
+        return
+    try:
+        os.kill(pid, 15)
+    except OSError:
+        pass
+
+
+def _set_linux_proc_name(name):
+    if not sys.platform.startswith("linux") or not name:
+        return
+    try:
+        sys.argv[0] = name
+    except Exception:
+        pass
+    try:
+        import ctypes
+        libc = ctypes.CDLL("libc.so.6", use_errno=True)
+        PR_SET_NAME = 15
+        libc.prctl(PR_SET_NAME, name.encode("utf-8", errors="ignore")[:15], 0, 0, 0)
+    except Exception:
+        pass
+
+
 def make_next_wait(settings):
     """Return next_wait(): seconds to keep waiting, or None once the process should exit.
 
@@ -174,10 +219,13 @@ def make_next_wait(settings):
              "auto_close": settings["auto_close"], "stop": False,
              "self_destruct_delay_s": settings.get("self_destruct_delay_s", 0.0)}
     path = settings["control_file"]
+    watch_pid = settings.get("watch_pid")
     seen = None
 
     def next_wait():
         nonlocal seen
+        if watch_pid is not None and not _pid_alive(watch_pid):
+            return None
         if path:
             try:
                 info = os.stat(path)
@@ -307,11 +355,15 @@ def main(argv=None):
     next_wait = make_next_wait(settings)
     if sys.platform == "win32":
         return _run_window("Orbifier - " + settings["name"], next_wait)
-    while True:
-        wait = next_wait()
-        if wait is None:
-            return 0
-        time.sleep(wait)
+    _set_linux_proc_name(settings["name"])
+    try:
+        while True:
+            wait = next_wait()
+            if wait is None:
+                return 0
+            time.sleep(wait)
+    finally:
+        _stop_pid(settings.get("watch_pid"))
 
 
 if __name__ == "__main__":

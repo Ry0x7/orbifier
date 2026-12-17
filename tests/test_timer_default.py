@@ -7,6 +7,7 @@ from orbifier.ui import _NoColors, credits_text
 
 class FakePopen:
     returncode = None
+    pid = 12345
 
     def __init__(self, args, **kwargs):
         self.args = args
@@ -34,16 +35,28 @@ def test_embedded_timer_defaults_to_fifteen():
 def test_launch_uses_configured_timer_default(tmp_path, monkeypatch):
     exe = tmp_path / "Game.exe"
     exe.write_bytes(b"x")
-    monkeypatch.setattr(faker.subprocess, "Popen", FakePopen)
+    launched = []
+
+    class RecordingPopen(FakePopen):
+        def __init__(self, args, **kwargs):
+            super().__init__(args, **kwargs)
+            launched.append(self)
+
+    monkeypatch.setattr(faker.subprocess, "Popen", RecordingPopen)
     monkeypatch.setattr(faker, "loading_animation", lambda *a, **k: None)
     monkeypatch.setattr(faker, "print_color", lambda *a, **k: None)
 
     default_proc = faker.GameFaker().launch_executable(exe, grace_s=0)
-    assert default_proc.args[default_proc.args.index("--duration") + 1] == "900"
+    assert default_proc is not None
+    timer_proc = next(p for p in launched if "--duration" in p.args)
+    assert timer_proc.args[timer_proc.args.index("--duration") + 1] == "900"
     # The clean 15m duration rides alongside the 15s self-destruct delay.
-    assert default_proc.args[
-        default_proc.args.index("--self-destruct-delay") + 1] == "15"
+    assert timer_proc.args[
+        timer_proc.args.index("--self-destruct-delay") + 1] == "15"
 
+    launched.clear()
     monkeypatch.setattr(config, "QUEST_MINUTES", 25)
     proc = faker.GameFaker().launch_executable(exe, grace_s=0)
-    assert proc.args[proc.args.index("--duration") + 1] == "1500"
+    assert proc is not None
+    timer_proc = next(p for p in launched if "--duration" in p.args)
+    assert timer_proc.args[timer_proc.args.index("--duration") + 1] == "1500"
