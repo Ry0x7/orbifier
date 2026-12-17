@@ -7,6 +7,7 @@ QuestTracker when one is supplied. Both the GUI and the console menu call
 this module; neither front-end owns launch preparation.
 """
 
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -189,7 +190,8 @@ def launch_desktop(
         )
     exe_name = db.get_win32_executable(game)
     if not exe_name:
-        raise QuestLaunchError(f"No Windows executable for {game.get('name')}.")
+        label = "Windows executable" if sys.platform == "win32" else "executable"
+        raise QuestLaunchError(f"No {label} for {game.get('name')}.")
 
     try:
         # Validate the destination before create_fake_game copies anything.

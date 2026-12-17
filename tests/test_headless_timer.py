@@ -375,7 +375,7 @@ def test_source_mode_headless_faker_runs_copied_exe_and_autoclose(tmp_path):
 
         # Auto-close exits cleanly right after duration elapses (no 2s GUI delay)
         rc = proc.wait(timeout=3.0)
-        assert rc == 0
+        assert rc == 0 if sys.platform == "win32" else rc in (0, -15)
     finally:
         _cleanup_proc(proc, ctrl)
 
@@ -418,6 +418,7 @@ def test_headless_hwnd_closes_cleanly_on_wm_close(tmp_path):
 
 class _LivePopen:
     returncode = None
+    pid = 12345
 
     def __init__(self, args, **kwargs):
         self.args = args
@@ -435,6 +436,7 @@ def test_headless_source_faker_launch_args_env_and_announce(tmp_path, monkeypatc
 
     anim_calls = []
     messages = []
+    monkeypatch.setattr(faker.sys, "platform", "win32")
     monkeypatch.setattr(faker, "_is_frozen", lambda: False)
     monkeypatch.setattr(faker, "_find_source_exe", lambda: source)
     monkeypatch.setattr(faker, "_source_runtime_problem", lambda require_tk=True: None)
@@ -527,6 +529,7 @@ def test_headless_runtime_dir_upgrades_cleanly_for_gui_faker(tmp_path, monkeypat
     fake_exe_src = tmp_path / "pythonw.exe"
     fake_exe_src.write_bytes(b"pythonw")
 
+    monkeypatch.setattr(faker.sys, "platform", "win32")
     monkeypatch.setattr(faker, "_is_frozen", lambda: False)
     monkeypatch.setattr(faker, "_find_source_exe", lambda: fake_exe_src)
     monkeypatch.setattr(
@@ -584,3 +587,61 @@ def test_source_runtime_problem_headless_does_not_require_tk(tmp_path, monkeypat
 
     assert faker._source_runtime_problem(require_tk=False) is None
     assert faker._source_runtime_problem(require_tk=True) is not None
+
+
+def test_set_linux_proc_name_sets_prctl_argtypes_and_preserves_argv(monkeypatch):
+    import ctypes
+
+    calls = []
+
+    class FakePrctl:
+        argtypes = None
+        restype = None
+
+        def __call__(self, *args):
+            calls.append(args)
+            return 0
+
+    fake_prctl = FakePrctl()
+
+    class FakeLibc:
+        prctl = fake_prctl
+
+    monkeypatch.setattr(headless_timer._script["sys"], "platform", "linux")
+    monkeypatch.setattr(ctypes, "CDLL", lambda name, use_errno=False: FakeLibc())
+    original_argv0 = sys.argv[0]
+
+    # Include NUL byte and multi-byte UTF-8 characters crossing the 15-byte limit
+    headless_timer._set_linux_proc_name("Game\x00Nameééééééé")
+
+    assert sys.argv[0] == original_argv0
+    assert fake_prctl.argtypes == [
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_ulong,
+        ctypes.c_ulong,
+        ctypes.c_ulong,
+    ]
+    assert fake_prctl.restype is ctypes.c_int
+    assert len(calls) == 1
+    option, name_bytes, a3, a4, a5 = calls[0]
+    assert option == 15
+    assert isinstance(name_bytes, bytes)
+    assert b"\x00" not in name_bytes
+    assert len(name_bytes) <= 15
+    name_bytes.decode("utf-8")  # valid UTF-8, not truncated mid-codepoint
+    assert (a3, a4, a5) == (0, 0, 0)
+
+
+def test_headless_main_skips_proc_naming_when_watching_decoy(monkeypatch):
+    named = []
+    stopped = []
+    monkeypatch.setattr(headless_timer._script["sys"], "platform", "linux")
+    monkeypatch.setitem(headless_timer._script, "_set_linux_proc_name", lambda n: named.append(n))
+    monkeypatch.setitem(headless_timer._script, "_pid_alive", lambda pid: False)
+    monkeypatch.setitem(headless_timer._script, "_stop_pid", lambda pid: stopped.append(pid))
+
+    rc = headless_timer.run_headless_timer(["--name", "DecoyGame", "--watch-pid", "5555"])
+    assert rc == 0
+    assert named == []
+    assert stopped == [5555]

@@ -30,6 +30,7 @@ def test_source_exe_prefers_readable_executable(tmp_path, monkeypatch):
 
     monkeypatch.setattr(Path, "open", guarded_open)
     monkeypatch.setattr(faker, "_is_frozen", lambda: False)
+    monkeypatch.setattr(faker.sys, "platform", "win32")
     monkeypatch.setattr(faker.sys, "executable", str(alias_dir / "python.exe"))
     monkeypatch.setattr(faker.sys, "base_prefix", str(base_dir))
 
@@ -47,6 +48,7 @@ def test_source_exe_prefers_readable_pythonw_over_base_python(tmp_path, monkeypa
     (base_dir / "pythonw.exe").write_bytes(b"base pythonw")
 
     monkeypatch.setattr(faker, "_is_frozen", lambda: False)
+    monkeypatch.setattr(faker.sys, "platform", "win32")
     monkeypatch.setattr(faker.sys, "executable", str(alias_dir / "python.exe"))
     monkeypatch.setattr(faker.sys, "base_prefix", str(base_dir))
 
@@ -315,3 +317,166 @@ def test_launch_env_searches_shared_runtime_dir(tmp_path):
     assert env["PYTHONPATH"] == str(runtime_dir)
     assert env["TCL_LIBRARY"] == str(tcl_dir)
     assert env["TK_LIBRARY"] == str(tk_dir)
+
+
+def test_linux_source_copy_creates_executable_decoy_without_runtime_copy(tmp_path, monkeypatch):
+    fake_sleep = tmp_path / "sleep_bin"
+    fake_sleep.write_bytes(b"#!/bin/sh\n")
+    fake_sleep.chmod(0o755)
+
+    monkeypatch.setattr(faker.sys, "platform", "linux")
+    monkeypatch.setattr(faker, "_is_frozen", lambda: False)
+    monkeypatch.setattr(faker.shutil, "which", lambda cmd: str(fake_sleep) if cmd == "sleep" else None)
+
+    target = tmp_path / "out" / "MyGame"
+    instance = faker.GameFaker(headless=True)
+    instance.copy_exe_to(target)
+
+    assert target.is_file()
+    assert os.access(target, os.X_OK)
+    assert (target.parent / faker.HEADLESS_TIMER_SCRIPT).is_file()
+    assert not (target.parent / faker.PYVENV_CFG).exists()
+    assert not faker._source_runtime_dir(target.parent).exists()
+
+
+def test_linux_source_launch_starts_decoy_and_watcher(tmp_path, monkeypatch):
+    monkeypatch.setattr(faker.sys, "platform", "linux")
+    monkeypatch.setattr(faker, "_is_frozen", lambda: False)
+
+    exe = tmp_path / "MyGame.exe"
+    exe.write_bytes(b"sleep")
+    timer_script = tmp_path / faker.HEADLESS_TIMER_SCRIPT
+    timer_script.write_text("# timer", encoding="utf-8")
+    control = tmp_path / "control.json"
+
+    calls = []
+
+    class FakePopen:
+        def __init__(self, args, **kwargs):
+            self.args = args
+            self.kwargs = kwargs
+            self.pid = 1000 + len(calls)
+            self.returncode = None
+            calls.append((args, kwargs))
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            self.returncode = -15
+
+    monkeypatch.setattr(faker.subprocess, "Popen", FakePopen)
+
+    instance = faker.GameFaker(headless=True)
+    proc = instance.launch_executable(
+        exe,
+        duration_s=60,
+        start_time=1234.0,
+        auto_close=True,
+        announce=False,
+        control_file=control,
+        grace_s=0.0,
+    )
+
+    assert proc is not None
+    assert len(calls) == 2
+
+    decoy_args, decoy_kwargs = calls[0]
+    watcher_args, watcher_kwargs = calls[1]
+
+    assert decoy_args == [str(exe), faker._POSIX_SLEEP_SECONDS]
+    assert decoy_args[1].isdigit() and int(decoy_args[1]) > 0
+    assert decoy_kwargs.get("start_new_session") is True
+    assert "creationflags" not in decoy_kwargs
+
+    assert watcher_args[0] == sys.executable
+    assert watcher_args[1] == str(timer_script)
+    assert "--watch-pid" in watcher_args
+    assert watcher_args[watcher_args.index("--watch-pid") + 1] == str(proc.pid)
+    assert "--control-file" in watcher_args
+    assert watcher_args[watcher_args.index("--control-file") + 1] == str(control)
+    assert watcher_kwargs.get("start_new_session") is True
+    assert "creationflags" not in watcher_kwargs
+
+
+def test_linux_source_launch_terminates_decoy_when_watcher_spawn_fails(tmp_path, monkeypatch):
+    monkeypatch.setattr(faker.sys, "platform", "linux")
+    monkeypatch.setattr(faker, "_is_frozen", lambda: False)
+    monkeypatch.setattr(faker, "print_color", lambda *a, **k: None)
+
+    exe = tmp_path / "MyGame"
+    exe.write_bytes(b"sleep")
+    (tmp_path / faker.HEADLESS_TIMER_SCRIPT).write_text("# timer", encoding="utf-8")
+
+    spawned = []
+
+    class FakePopen:
+        def __init__(self, args, **kwargs):
+            if len(spawned) == 1:
+                raise OSError("watcher failed to spawn")
+            self.pid = 2001
+            self.returncode = None
+            self.terminated = False
+            spawned.append(self)
+
+        def poll(self):
+            return self.returncode
+
+        def terminate(self):
+            self.terminated = True
+            self.returncode = -15
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+    monkeypatch.setattr(faker.subprocess, "Popen", FakePopen)
+
+    proc = faker.GameFaker(headless=True).launch_executable(exe, announce=False, grace_s=0.0)
+    assert proc is None
+    assert len(spawned) == 1
+    assert spawned[0].terminated is True
+
+
+def test_linux_source_launch_terminates_decoy_when_watcher_exits_in_grace(tmp_path, monkeypatch):
+    monkeypatch.setattr(faker.sys, "platform", "linux")
+    monkeypatch.setattr(faker, "_is_frozen", lambda: False)
+    monkeypatch.setattr(faker, "print_color", lambda *a, **k: None)
+
+    exe = tmp_path / "MyGame"
+    exe.write_bytes(b"sleep")
+    (tmp_path / faker.HEADLESS_TIMER_SCRIPT).write_text("# timer", encoding="utf-8")
+
+    spawned = []
+
+    class FakePopen:
+        def __init__(self, args, **kwargs):
+            idx = len(spawned)
+            self.pid = 3000 + idx
+            self.returncode = None if idx == 0 else 1
+            self.terminated = False
+            spawned.append(self)
+
+        def poll(self):
+            return self.returncode
+
+        def terminate(self):
+            self.terminated = True
+            self.returncode = -15
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+    monkeypatch.setattr(faker.subprocess, "Popen", FakePopen)
+
+    proc = faker.GameFaker(headless=True).launch_executable(exe, announce=False, grace_s=0.0)
+    assert proc is None
+    assert len(spawned) == 2
+    assert spawned[0].terminated is True
+
+
+def test_linux_source_runtime_problem_reports_missing_sleep(tmp_path, monkeypatch):
+    missing = tmp_path / "no-such-sleep"
+    monkeypatch.setattr(faker.sys, "platform", "linux")
+    monkeypatch.setattr(faker, "_find_source_exe", lambda: missing)
+    problem = faker._source_runtime_problem(require_tk=False)
+    assert problem is not None and "sleep" in problem

@@ -27,10 +27,15 @@ from .ui import (
 _TIMER_PYW_CODE = '''# Orbifier fake game process: countdown timer window for Discord detection.
 import math
 import os
+import signal
 import sys
 import time
-import tkinter as tk
 from pathlib import Path
+
+try:
+    import tkinter as tk
+except ImportError:
+    tk = None
 
 BG_COLOR      = "#0f101a"
 PANEL_COLOR   = "#161826"
@@ -41,13 +46,80 @@ MUTED_COLOR   = "#8b90a0"
 DONE_COLOR    = "#ff6b8b"
 DEFAULT_MINS  = 15
 
+
+def _watched_pid_alive(pid):
+    if pid is None:
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    if sys.platform.startswith("linux"):
+        try:
+            stat_text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="ignore")
+            rparen = stat_text.rfind(")")
+            if rparen != -1:
+                fields = stat_text[rparen + 2:].split()
+                if fields and fields[0] in ("Z", "X"):
+                    return False
+        except OSError:
+            pass
+    return True
+
+
+def _stop_watched_pid(pid):
+    if pid is None:
+        return
+    try:
+        os.kill(pid, getattr(signal, "SIGTERM", 15))
+    except OSError:
+        pass
+
+
+def _run_headless_fallback(duration_s, started, auto_close, self_destruct_delay_s, watch_pid):
+    start_ts = started if started is not None else time.time()
+    deadline = start_ts + duration_s + max(0.0, float(self_destruct_delay_s))
+    prev_sigterm = None
+    sigterm = getattr(signal, "SIGTERM", None)
+    if sigterm is not None:
+        try:
+            prev_sigterm = signal.signal(sigterm, lambda _s, _f: (_ for _ in ()).throw(SystemExit(0)))
+        except (OSError, ValueError):
+            prev_sigterm = None
+    try:
+        while True:
+            if watch_pid is not None and not _watched_pid_alive(watch_pid):
+                break
+            if auto_close:
+                remaining = deadline - time.time()
+                if remaining <= 0:
+                    break
+                time.sleep(min(0.25, remaining))
+            else:
+                time.sleep(0.25)
+    except (KeyboardInterrupt, SystemExit):
+        pass
+    finally:
+        if sigterm is not None and prev_sigterm is not None:
+            try:
+                signal.signal(sigterm, prev_sigterm)
+            except (OSError, ValueError):
+                pass
+        _stop_watched_pid(watch_pid)
+
+
 class TimerApp:
-    def __init__(self, root, name="", duration_s=DEFAULT_MINS * 60, started=None, auto_close=True, self_destruct_delay_s=0.0):
+    def __init__(self, root, name="", duration_s=DEFAULT_MINS * 60, started=None, auto_close=True, self_destruct_delay_s=0.0, watch_pid=None):
         self.root = root
         self.name = name or self._detect_name()
         self.duration_s = float(duration_s)
         self.started = float(started) if started is not None else time.time()
         self.auto_close = auto_close
+        self.watch_pid = watch_pid
         try:
             self.self_destruct_delay_s = max(0.0, float(self_destruct_delay_s))
         except (TypeError, ValueError):
@@ -95,7 +167,7 @@ class TimerApp:
 
         self.tray_btn = tk.Button(
             btn_row,
-            text="🗕 HIDE TO TRAY",
+            text="🗕 HIDE TO TRAY" if sys.platform == "win32" else "MINIMIZE",
             command=self.hide_to_tray,
             bg=PANEL_COLOR,
             fg=ACCENT_COLOR,
@@ -110,8 +182,13 @@ class TimerApp:
         )
         self.tray_btn.pack(side="left", padx=4)
 
+        tip_text = (
+            "Keep open or in tray. Close window to stop quest."
+            if sys.platform == "win32"
+            else "Keep open or minimized. Close window to stop quest."
+        )
         self.tip_label = tk.Label(
-            root, text="Keep open or in tray. Close window to stop quest.",
+            root, text=tip_text,
             font=("Segoe UI", 8), fg=MUTED_COLOR, bg=BG_COLOR,
         )
         self.tip_label.pack(side="bottom", pady=(0, 8))
@@ -129,6 +206,9 @@ class TimerApp:
         return "Game"
 
     def _tick(self):
+        if self.watch_pid is not None and not self._watched_pid_alive():
+            self.stop_and_exit()
+            return
         elapsed = time.time() - self.started
         remaining = max(0, int(self.duration_s - elapsed))
         self.remaining = remaining
@@ -145,6 +225,8 @@ class TimerApp:
             self.timer_label.config(fg=DONE_COLOR)
             if not self.auto_close:
                 self.status_label.config(text="✓ Quest time complete (keep open if needed)", fg=ACCENT_COLOR)
+                if self.watch_pid is not None:
+                    self.root.after(1000, self._tick)
             elif self.self_destruct_delay_s > 0:
                 eff = self.duration_s + self.self_destruct_delay_s - elapsed
                 if eff > 0:
@@ -191,7 +273,14 @@ class TimerApp:
         self.root.lift()
         self.root.focus_force()
 
+    def _watched_pid_alive(self):
+        return _watched_pid_alive(self.watch_pid)
+
+    def _stop_watched_pid(self):
+        _stop_watched_pid(self.watch_pid)
+
     def stop_and_exit(self):
+        self._stop_watched_pid()
         if self.tray:
             self.tray.stop()
             self.tray = None
@@ -206,6 +295,7 @@ duration_s = float(DEFAULT_MINS * 60)
 started = None
 auto_close = True
 self_destruct_delay_s = 0.0
+watch_pid = None
 
 for i, arg in enumerate(sys.argv):
     if arg == "--name" and i + 1 < len(sys.argv):
@@ -227,10 +317,22 @@ for i, arg in enumerate(sys.argv):
             self_destruct_delay_s = max(0.0, float(sys.argv[i + 1]))
         except ValueError:
             pass
+    elif arg == "--watch-pid" and i + 1 < len(sys.argv):
+        try:
+            watch_pid = int(sys.argv[i + 1])
+        except ValueError:
+            pass
 
-root = tk.Tk()
-TimerApp(root, name=name, duration_s=duration_s, started=started, auto_close=auto_close, self_destruct_delay_s=self_destruct_delay_s)
-root.mainloop()
+if tk is None:
+    _run_headless_fallback(duration_s, started, auto_close, self_destruct_delay_s, watch_pid)
+else:
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        _run_headless_fallback(duration_s, started, auto_close, self_destruct_delay_s, watch_pid)
+    else:
+        TimerApp(root, name=name, duration_s=duration_s, started=started, auto_close=auto_close, self_destruct_delay_s=self_destruct_delay_s, watch_pid=watch_pid)
+        root.mainloop()
 '''
 
 
@@ -257,6 +359,15 @@ def _find_source_exe() -> Path:
     """Find the executable to copy for fake game processes."""
     if _is_frozen():
         return Path(sys.executable)  # copy ourselves
+
+    if sys.platform != "win32":
+        sleep_bin = shutil.which("sleep")
+        if sleep_bin and Path(sleep_bin).is_file():
+            return Path(sleep_bin)
+        for fallback in (Path("/bin/sleep"), Path("/usr/bin/sleep")):
+            if fallback.is_file():
+                return fallback
+        return Path("/bin/sleep")
 
     # Source mode: prefer pythonw.exe (no console window). The Windows Store
     # exposes app-execution aliases that exist but cannot be opened, so check
@@ -327,6 +438,8 @@ def _version_key(name: str, prefix: str) -> tuple[int, ...] | None:
 
 def _source_tcl_dirs() -> tuple[Path | None, Path | None]:
     """Locate the Tcl and Tk script libraries used by this interpreter."""
+    if sys.platform != "win32":
+        return (None, None)
     root = Path(sys.base_prefix) / "tcl"
 
     def newest(prefix: str) -> Path | None:
@@ -343,6 +456,12 @@ def _source_tcl_dirs() -> tuple[Path | None, Path | None]:
 def _source_runtime_problem(require_tk: bool = True) -> str | None:
     """Return why source mode cannot build a runnable copy, or None if it can."""
     if sys.platform != "win32":
+        source = _find_source_exe()
+        if not source.is_file():
+            return (
+                f"Cannot find a usable 'sleep' executable (checked PATH and {source}). "
+                "Install coreutils/sleep to run Orbifier from source."
+            )
         return None
 
     base = Path(sys.base_prefix)
@@ -418,6 +537,8 @@ def _runtime_dir_ready(runtime_dir: Path, require_tk: bool = True) -> bool:
 
 def _local_tcl_dirs(runtime_dir: Path) -> tuple[Path | None, Path | None]:
     """Locate the Tcl/Tk script libraries inside a copied runtime folder."""
+    if sys.platform != "win32":
+        return (None, None)
     root = Path(runtime_dir) / TCL_HELPER_DIR
 
     def newest(prefix: str) -> Path | None:
@@ -460,6 +581,8 @@ def _ensure_source_runtime(parent: Path, require_tk: bool = True) -> list[Path]:
 
     Returns the paths this call created.
     """
+    if sys.platform != "win32":
+        return []
     runtime_dir = _source_runtime_dir(parent)
     ready = (
         _runtime_dir_ready(runtime_dir)
@@ -547,8 +670,16 @@ def _is_owned_helper(path: Path) -> bool:
 def _other_exe_remains(parent: Path) -> bool:
     """True if *parent* still holds any fake-game executable."""
     try:
-        return any(path.is_file() and path.suffix.lower() == ".exe"
-                   for path in Path(parent).iterdir())
+        if sys.platform == "win32":
+            return any(path.is_file() and path.suffix.lower() == ".exe"
+                       for path in Path(parent).iterdir())
+        helper_names = {TIMER_SCRIPT, HEADLESS_TIMER_SCRIPT, PYVENV_CFG}
+        return any(
+            path.is_file()
+            and path.name not in helper_names
+            and (path.suffix.lower() == ".exe" or os.access(path, os.X_OK))
+            for path in Path(parent).iterdir()
+        )
     except OSError:
         return True
 
@@ -639,6 +770,31 @@ def _source_launch_env(exe_path: Path | None = None, require_tk: bool = True) ->
 LAUNCH_GRACE_S = 1.0
 LAUNCH_GRACE_HEADLESS_S = 0.25
 LAUNCH_POLL_S = 0.05
+# Portable positive integer for POSIX/BSD/BusyBox/GNU sleep (365 days);
+# GNU "infinity" fails on macOS/BSD and minimal BusyBox builds.
+_POSIX_SLEEP_SECONDS = "31536000"
+
+
+def _stop_popen(proc: "subprocess.Popen | None") -> None:
+    """Best-effort terminate, reap, and kill fallback for a child Popen."""
+    if proc is None:
+        return
+    try:
+        if proc.poll() is not None:
+            return
+        proc.terminate()
+        wait = getattr(proc, "wait", None)
+        if callable(wait):
+            try:
+                wait(timeout=1.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                try:
+                    wait(timeout=1.0)
+                except Exception:
+                    pass
+    except Exception:
+        pass
 
 
 class GameFaker:
@@ -653,12 +809,13 @@ class GameFaker:
         self, parent: Path, created: list[Path], *, headless: bool = False
     ) -> None:
         """Write the venv config and timer script the copied exe needs."""
-        pyvenv = parent / PYVENV_CFG
-        if not pyvenv.exists():
-            text = _source_pyvenv_text()
-            if text is not None:
-                pyvenv.write_text(text, encoding="utf-8")
-                created.append(pyvenv)
+        if sys.platform == "win32":
+            pyvenv = parent / PYVENV_CFG
+            if not pyvenv.exists():
+                text = _source_pyvenv_text()
+                if text is not None:
+                    pyvenv.write_text(text, encoding="utf-8")
+                    created.append(pyvenv)
 
         script_name = HEADLESS_TIMER_SCRIPT if headless else TIMER_SCRIPT
         script_code = HEADLESS_TIMER_PYW_CODE if headless else _TIMER_PYW_CODE
@@ -708,6 +865,8 @@ class GameFaker:
             if target_path.exists() and target_path.is_dir():
                 shutil.rmtree(target_path)
             os.replace(staging, target_path)
+            if sys.platform != "win32":
+                os.chmod(target_path, 0o755)
             staging = None
             wrote_target = True
 
@@ -855,6 +1014,8 @@ class GameFaker:
             duration_s = float(config.QUEST_MINUTES) * 60
         if auto_close is None:
             auto_close = bool(config.AUTO_CLOSE)
+        proc = None
+        watcher = None
         try:
             if not use_headless:
                 loading_animation("Launching process", 0.8)
@@ -913,6 +1074,34 @@ class GameFaker:
                     stdin=subprocess.DEVNULL,
                     env=env,
                 )
+            elif not self._frozen:
+                proc = subprocess.Popen(
+                    [str(exe_path), _POSIX_SLEEP_SECONDS],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+                watcher_args = [
+                    sys.executable,
+                    str(timer_script),
+                    "--name", game_name,
+                    "--duration", dur_str,
+                    "--started", start_str,
+                    "--auto-close", close_flag,
+                    "--self-destruct-delay", delay_str,
+                    "--watch-pid", str(proc.pid),
+                ]
+                if control_file is not None:
+                    watcher_args.extend(["--control-file", str(control_file)])
+                watcher = subprocess.Popen(
+                    watcher_args,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL,
+                    start_new_session=True,
+                    env=env,
+                )
             else:
                 proc = subprocess.Popen(
                     args,
@@ -926,37 +1115,67 @@ class GameFaker:
             # A copied Store interpreter can exit immediately with a loader
             # error (STATUS_DLL_NOT_FOUND). Give it a moment to fail before
             # telling the user the quest started.
-            wait_grace = (
+            wait_grace = max(
+                0.0,
                 float(grace_s) if grace_s is not None
-                else (LAUNCH_GRACE_HEADLESS_S if use_headless else LAUNCH_GRACE_S)
+                else (LAUNCH_GRACE_HEADLESS_S if use_headless else LAUNCH_GRACE_S),
             )
             deadline = time.monotonic() + wait_grace
-            while time.monotonic() < deadline:
+            while True:
                 if proc.poll() is not None:
+                    _stop_popen(watcher)
                     code = proc.returncode
                     print_color(
                         f"[!] Game process exited immediately (code {code}).",
                         Colors.YELLOW,
                     )
-                    print_color(
-                        "[*] The game file could not start. Delete it and try again; "
-                        "if this keeps happening, run the packaged Orbifier.exe.",
-                        Colors.CYAN,
-                    )
+                    if sys.platform == "win32":
+                        print_color(
+                            "[*] The game file could not start. Delete it and try again; "
+                            "if this keeps happening, run the packaged Orbifier.exe.",
+                            Colors.CYAN,
+                        )
+                    else:
+                        print_color(
+                            "[*] The game file could not start. Delete it and try again.",
+                            Colors.CYAN,
+                        )
                     print_color(f"[*] You can start it manually: {exe_path}", Colors.CYAN)
                     return None
-                time.sleep(LAUNCH_POLL_S)
+                if watcher is not None and watcher.poll() is not None:
+                    _stop_popen(proc)
+                    code = watcher.returncode
+                    print_color(
+                        f"[!] Timer watcher exited immediately (code {code}).",
+                        Colors.YELLOW,
+                    )
+                    print_color(
+                        "[*] The timer helper could not start. Delete the game file and try again.",
+                        Colors.CYAN,
+                    )
+                    return None
+                remaining_grace = deadline - time.monotonic()
+                if remaining_grace <= 0:
+                    break
+                time.sleep(min(LAUNCH_POLL_S, remaining_grace))
 
             if announce:
                 print_color("[OK] Game process launched.", Colors.GREEN, bold=True)
                 if use_headless:
                     print_color("[!] Discord must be running for detection to work.", Colors.YELLOW)
                 else:
-                    print_color("[*] Keep the timer window open or in the tray while the quest runs.", Colors.CYAN)
+                    keep_msg = (
+                        "[*] Keep the timer window open or in the tray while the quest runs."
+                        if sys.platform == "win32"
+                        else "[*] Keep the timer window open while the quest runs."
+                    )
+                    print_color(keep_msg, Colors.CYAN)
                     print_color("[!] Discord must be running for detection to work.", Colors.YELLOW)
                     print_color("[*] Discord should detect the game within a few seconds.", Colors.CYAN)
             return proc
         except Exception as e:
+            _stop_popen(watcher)
+            _stop_popen(proc)
             print_color(f"[!] Could not start the game process: {e}", Colors.YELLOW)
             print_color(f"[*] You can start it manually: {exe_path}", Colors.CYAN)
             return None
