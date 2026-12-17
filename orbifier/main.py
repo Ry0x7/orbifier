@@ -497,7 +497,7 @@ def _print_compact_menu(session_store: SessionStore, db) -> None:
         ("2 / d", Colors.GREEN, "Game Database", "Search Discord's game list (cached)"),
         ("3 / m", Colors.GREEN, "Manual EXE", "Launch a custom executable"),
         ("4 / s", Colors.MAGENTA, "Steam Quest", "Write Steam manifest & launch"),
-        ("5 / a", Colors.CYAN, "Active / Timer", "View running quests & change self-destruct time"),
+        ("5 / a", Colors.CYAN, "Active / Timer", "View running quests & change remaining time"),
         ("6 / c", Colors.YELLOW, "Settings", "Edit default timer, auto-close, output dir"),
         ("0 / x", Colors.RED, "Exit", ""),
     )
