@@ -4,7 +4,7 @@ __pycache__/
 *$py.class
 orbifier.png
 tools/
-_orbifier_runtime_313/
+_orbifier_runtime_*/
 
 # C extensions
 *.so
@@ -147,3 +147,4 @@ Win64/
 !exe.exe
 .backups/
 _orbifier_timer.pyw
+_orbifier_headless.pyw
