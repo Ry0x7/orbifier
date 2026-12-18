@@ -1,12 +1,17 @@
 """
-tray.py – Lightweight Windows system tray icon using ctypes (no external deps).
+tray.py – System tray icon (Windows ctypes, optional pystray on Linux/macOS).
 """
 
+import importlib.util
+import os
 import sys
 import ctypes
 import threading
 from ctypes import wintypes
+from pathlib import Path
 from typing import Callable, Optional
+
+from .sni_tray import StatusNotifierTray
 
 if sys.platform == "win32":
     user32 = ctypes.windll.user32
@@ -74,7 +79,29 @@ if sys.platform == "win32":
 
 
 class TrayIcon:
-    """Manages a Windows notification area (tray) icon with a click handler."""
+    """Manages a notification area (tray) icon with Open / Stop & Exit actions."""
+
+    @staticmethod
+    def is_supported() -> bool:
+        """True when a system tray backend is available on this platform."""
+        if sys.platform == "win32":
+            return True
+        if StatusNotifierTray.is_available():
+            return True
+        if (
+            importlib.util.find_spec("pystray") is None
+            or importlib.util.find_spec("PIL.Image") is None
+        ):
+            return False
+        # On Wayland (even with XWayland DISPLAY set), pystray's _xorg backend
+        # requires an XEmbed tray which is usually absent; require PyGObject/AppIndicator.
+        if (
+            os.environ.get("WAYLAND_DISPLAY")
+            and not os.environ.get("PYSTRAY_BACKEND")
+            and importlib.util.find_spec("gi") is None
+        ):
+            return False
+        return True
 
     def __init__(
         self,
@@ -89,12 +116,34 @@ class TrayIcon:
         self.on_exit = on_exit
 
         self._hwnd = None
+        self._pystray_icon = None
+        self._sni = None
         self._thread = None
         self._running = False
         self._wndproc_ref = None
 
     def start(self) -> None:
-        if sys.platform != "win32" or self._running:
+        if self._running:
+            return
+        if sys.platform != "win32":
+            if StatusNotifierTray.is_available():
+                sni = StatusNotifierTray(
+                    tooltip=self.tooltip,
+                    icon_path=self.icon_path,
+                    on_open=self.on_open,
+                    on_exit=self.on_exit,
+                )
+                if sni.start():
+                    self._sni = sni
+                    self._running = True
+                    return
+            if not self.is_supported():
+                return
+            if (
+                importlib.util.find_spec("pystray") is not None
+                and importlib.util.find_spec("PIL.Image") is not None
+            ):
+                self._start_pystray()
             return
         self._running = True
         self._ready_event = threading.Event()
@@ -102,10 +151,80 @@ class TrayIcon:
         self._thread.start()
         self._ready_event.wait(timeout=2.0)
 
+    def _load_pil_image(self):
+        from PIL import Image
+
+        candidates = []
+        if self.icon_path:
+            candidates.append(Path(self.icon_path))
+        base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+        candidates.append(base / "docs" / "orbifier.png")
+        for path in candidates:
+            if path.is_file():
+                try:
+                    return Image.open(path)
+                except Exception:
+                    pass
+        return Image.new("RGBA", (64, 64), (0, 229, 255, 255))
+
+    def _start_pystray(self) -> None:
+        if not os.environ.get("PYSTRAY_BACKEND") and importlib.util.find_spec("gi") is not None:
+            os.environ.setdefault("PYSTRAY_BACKEND", "appindicator")
+        import pystray
+
+        image = self._load_pil_image()
+        menu = pystray.Menu(
+            pystray.MenuItem("Open", lambda _icon, _item: self.on_open and self.on_open(), default=True),
+            pystray.MenuItem("Stop & Exit", lambda _icon, _item: self.on_exit and self.on_exit()),
+        )
+        icon = pystray.Icon("orbifier", image, self.tooltip, menu)
+        self._pystray_icon = icon
+        self._running = True
+        self._ready_event = threading.Event()
+
+        def _setup(ic):
+            try:
+                ic.visible = True
+                if hasattr(ic, "_systray_manager") and not getattr(ic, "_systray_manager", None):
+                    raise RuntimeError("No X11 system tray manager available")
+            except Exception:
+                self._running = False
+                self._pystray_icon = None
+                try:
+                    ic.stop()
+                except Exception:
+                    pass
+            finally:
+                self._ready_event.set()
+
+        def _runner():
+            try:
+                icon.run(setup=_setup)
+            except Exception:
+                self._running = False
+                self._pystray_icon = None
+                self._ready_event.set()
+
+        self._thread = threading.Thread(target=_runner, daemon=True)
+        self._thread.start()
+        self._ready_event.wait(timeout=2.0)
+
     def stop(self) -> None:
         if not self._running:
             return
         self._running = False
+        if self._sni is not None:
+            try:
+                self._sni.stop()
+            except Exception:
+                pass
+            self._sni = None
+        if self._pystray_icon is not None:
+            try:
+                self._pystray_icon.stop()
+            except Exception:
+                pass
+            self._pystray_icon = None
         if self._hwnd:
             nid = NOTIFYICONDATAW()
             nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
@@ -117,6 +236,16 @@ class TrayIcon:
 
     def update_tooltip(self, text: str) -> None:
         self.tooltip = text[:127]
+        if self._sni is not None and self._running:
+            try:
+                self._sni.update_tooltip(self.tooltip)
+            except Exception:
+                pass
+        if self._pystray_icon is not None and self._running:
+            try:
+                self._pystray_icon.title = self.tooltip
+            except Exception:
+                pass
         if self._hwnd and self._running:
             nid = NOTIFYICONDATAW()
             nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)

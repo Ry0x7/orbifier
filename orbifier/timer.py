@@ -27,6 +27,8 @@ GREEN_COLOR   = "#4ade80"
 MUTED_COLOR   = "#8b90a0"
 DONE_COLOR    = "#ff6b8b"
 DEFAULT_MINS  = 15
+UI_FONT       = "Segoe UI" if sys.platform == "win32" else "DejaVu Sans"
+MONO_FONT     = "Consolas" if sys.platform == "win32" else "DejaVu Sans Mono"
 
 
 def _watched_pid_alive(pid: int | None) -> bool:
@@ -128,6 +130,15 @@ class TimerApp:
         self.root.geometry("380x230")
         self.root.resizable(False, False)
         self.root.configure(bg=BG_COLOR)
+        if sys.platform != "win32":
+            try:
+                base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+                png = base / "docs" / "orbifier.png"
+                if png.is_file():
+                    self._icon_image = tk.PhotoImage(file=str(png))
+                    self.root.iconphoto(True, self._icon_image)
+            except Exception:
+                pass
 
         # Center on screen
         self.root.update_idletasks()
@@ -142,7 +153,7 @@ class TimerApp:
         # Title / Game label
         self.name_label = tk.Label(
             root, text=self.name,
-            font=("Segoe UI", 12, "bold"), fg=ACCENT_COLOR, bg=BG_COLOR,
+            font=(UI_FONT, 12, "bold"), fg=ACCENT_COLOR, bg=BG_COLOR,
             wraplength=350,
         )
         self.name_label.pack(pady=(14, 2))
@@ -152,14 +163,14 @@ class TimerApp:
         m, s = divmod(initial_rem, 60)
         self.timer_label = tk.Label(
             root, text=f"{m:02d}:{s:02d}",
-            font=("Consolas", 38, "bold"), fg=TEXT_COLOR, bg=BG_COLOR,
+            font=(MONO_FONT, 38, "bold"), fg=TEXT_COLOR, bg=BG_COLOR,
         )
         self.timer_label.pack(pady=2)
 
         # Status indicator
         self.status_label = tk.Label(
             root, text="● Spoofing active (Discord detecting game)",
-            font=("Segoe UI", 9, "bold"), fg=GREEN_COLOR, bg=BG_COLOR,
+            font=(UI_FONT, 9, "bold"), fg=GREEN_COLOR, bg=BG_COLOR,
         )
         self.status_label.pack(pady=(2, 6))
 
@@ -175,7 +186,7 @@ class TimerApp:
             fg=ACCENT_COLOR,
             activebackground=BG_COLOR,
             activeforeground=TEXT_COLOR,
-            font=("Segoe UI", 8, "bold"),
+            font=(UI_FONT, 8, "bold"),
             relief="groove",
             bd=1,
             padx=10,
@@ -192,7 +203,7 @@ class TimerApp:
         )
         self.tip_label = tk.Label(
             root, text=tip_text,
-            font=("Segoe UI", 8), fg=MUTED_COLOR, bg=BG_COLOR,
+            font=(UI_FONT, 8), fg=MUTED_COLOR, bg=BG_COLOR,
         )
         self.tip_label.pack(side="bottom", pady=(0, 8))
 
