@@ -33,10 +33,12 @@ Discord works out what you're playing from the names of running programs. Orbifi
 
 - **Prebuilt:** download from [Releases](https://github.com/Ry0x7/orbifier/releases) and run. `orbifier.exe` is the app with the CLI built in. `orbifier-cli.exe` is terminal only. Windows may warn that it's unsigned.
 - **From source (Windows):** run `run.bat` (needs Python 3). `run.bat --cli` opens the CLI.
-- **From source (Linux):** CLI only, Steam mode included. No packaged build yet.
+- **From source (Linux):** GUI and CLI, Steam mode included. No packaged build yet.
   ```bash
+  git clone https://github.com/Ry0x7/orbifier.git && cd orbifier
   python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
-  python orbifier.py --cli
+  python orbifier.py          # GUI (needs python3-tk / tk)
+  python orbifier.py --cli    # CLI only
   ```
 
 ## Use it
@@ -69,7 +71,7 @@ Change these in **SETTINGS** or with `orbifier-cli config set <key> <value>`.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `VERSION` | `"1.11.0"` | Shown in the window and used by the update check. |
+| `VERSION` | `"1.13.0"` | Shown in the window and used by the update check. |
 | `DEVELOPER` | `"Ry0x7"` | Name in the status bar. |
 | `GITHUB_REPO_OWNER` | `"Ry0x7"` | Where update checks look. |
 | `GITHUB_REPO_NAME` | `"orbifier"` | Where update checks look. |
