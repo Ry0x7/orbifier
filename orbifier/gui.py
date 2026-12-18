@@ -419,7 +419,13 @@ class OrbifierApp:
         root.title("Orbifier")
         try:
             base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
-            root.iconbitmap(str(base / "docs" / "orbifier.ico"))
+            if sys.platform == "win32":
+                root.iconbitmap(str(base / "docs" / "orbifier.ico"))
+            else:
+                png = base / "docs" / "orbifier.png"
+                if png.is_file():
+                    self._icon_image = tk.PhotoImage(file=str(png))
+                    root.iconphoto(True, self._icon_image)
         except Exception:
             pass  # icon is cosmetic; keep the Tk default if it cannot load
         root.minsize(WIN_W, WIN_H)

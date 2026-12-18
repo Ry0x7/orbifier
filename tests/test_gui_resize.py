@@ -44,3 +44,31 @@ def test_quest_detail_rewraps_to_width(app):
     assert int(app.quest_detail_label.cget("wraplength")) == 400
 
     app._resize_quest_detail(SimpleNamespace(width=gui.DEFAULT_W))
+
+
+def test_linux_gui_loads_png_icon(app):
+    import sys
+    if sys.platform != "win32":
+        assert hasattr(app, "_icon_image")
+        assert app._icon_image.width() == 256
+
+
+def test_missing_tkinter_prints_helpful_message(monkeypatch, capsys):
+    import sys
+    import orbifier.__main__ as entry
+
+    monkeypatch.setattr(sys, "argv", ["orbifier.py"])
+    real_import = __import__
+
+    def fake_import(name, *args, **kwargs):
+        if name == "orbifier.gui":
+            raise ModuleNotFoundError("No module named 'tkinter'", name="tkinter")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.__import__", fake_import)
+    with pytest.raises(SystemExit) as exc:
+        entry.main()
+    assert exc.value.code == 1
+    err = capsys.readouterr().err
+    assert "python3-tk" in err
+    assert "--cli" in err

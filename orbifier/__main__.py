@@ -117,6 +117,27 @@ def main() -> None:
     try:
         from orbifier.gui import run_gui
         run_gui()
+    except ModuleNotFoundError as e:
+        if e.name in ("tkinter", "_tkinter"):
+            print(
+                "[ERROR] Tkinter is not installed for this Python environment.\n"
+                "Install your distro's Tk package (e.g. `sudo apt install python3-tk` "
+                "or `sudo pacman -S tk`), or run the CLI instead: `python orbifier.py --cli`",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        import traceback
+        _tb = traceback.format_exc()
+        try:
+            import tkinter as _tk
+            from tkinter import messagebox as _mb
+            _root = _tk.Tk()
+            _root.withdraw()
+            _mb.showerror("Orbifier - fatal error", _tb)
+            _root.destroy()
+        except Exception:
+            print(_tb, file=sys.stderr)
+        sys.exit(1)
     except Exception:
         import traceback
         _tb = traceback.format_exc()
