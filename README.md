@@ -12,7 +12,7 @@
 > [!WARNING]
 > **Educational use only, at your own risk.** Faking game activity can break Discord's Terms of Service and quest rules, so rewards may be withheld or your account actioned. Steam mode writes files into your real Steam library. See [Legal](#legal).
 
-Orbifier is a fork of [orbshacker](https://github.com/strykey/orbshacker) by [Strykey](https://github.com/strykey), who researched and built the original technique. It adds a pixel-art window, a Quest Board, several quests at once and Steam support.
+Orbifier is a fork of [orbshacker](https://github.com/strykey/orbshacker) by [Strykey](https://github.com/strykey). It adds a pixel-art window, a Quest Board, several quests at once and Steam support.
 
 ## How it works
 
@@ -33,22 +33,35 @@ Discord works out what you're playing from the names of running programs. Orbifi
 
 - **Prebuilt:** download from [Releases](https://github.com/Ry0x7/orbifier/releases) and run. `orbifier.exe` is the app with the CLI built in. `orbifier-cli.exe` is terminal only. Windows may warn that it's unsigned.
 - **From source (Windows):** run `run.bat` (needs Python 3). `run.bat --cli` opens the CLI.
-- **From source (Linux):**
+- **From source (Linux):** CLI only, Steam mode included. No packaged build yet.
   ```bash
   python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
   python orbifier.py --cli
   ```
-  Source mode only on Linux (no packaged Linux binary yet).
 
 ## Use it
 
+**In the window:**
+
 1. Pick a game on the **Quest Board** or **Game Database** screen.
 2. Check the app ID matches the quest. Several games share a name.
-3. Launch it and let the countdown finish.
+3. Launch it and let the countdown finish. **Active Quests** shows time left.
+
+**In the terminal:** `orbifier-cli` opens a menu, or takes commands. From source, use `python orbifier.py --cli` instead of `orbifier-cli`.
+
+```bash
+orbifier-cli quests                 # list active quests
+orbifier-cli quests launch 1        # launch one by number or name
+orbifier-cli active                 # see what's running
+orbifier-cli timer all +5           # add 5 minutes to the time left
+orbifier-cli stop all
+```
+
+`timer` sets time remaining, so `15` means 15 minutes from now.
 
 Discord has to be running. Don't run Orbifier as administrator, or Discord can't see the game.
 
-The [guide](docs/GUIDE.md) covers Steam quests, the CLI and building from source.
+The [guide](docs/GUIDE.md) covers Steam quests, the full CLI and building.
 
 ## Settings
 
@@ -78,7 +91,7 @@ The process-name technique, the research into Discord's detectable games and the
 
 ## Support
 
-Orbifier is free. If it saved you time, you can [leave a tip on Ko-fi](https://ko-fi.com/ry0x7).
+Orbifier is free. If it saved you time, you can sponsor on [GitHub Sponsors](https://github.com/sponsors/Ry0x7) or [leave a tip on Ko-fi](https://ko-fi.com/ry0x7).
 
 ## Legal
 
