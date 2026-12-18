@@ -82,11 +82,35 @@ class TestSearchGames:
 
 
 class TestFilterWin32Exes:
-    def test_returns_win32_only(self):
+    def test_returns_win32_only(self, monkeypatch):
+        monkeypatch.setattr("orbifier.discord_db.sys.platform", "win32")
         db = _make_db_with_games(SAMPLE_GAMES)
         exes = db.get_all_executables(SAMPLE_GAMES[1])  # Minecraft Dungeons
         assert "Dungeons.exe" in exes
         assert "dungeons" not in exes  # linux exe excluded
+
+    def test_linux_prefers_linux_exes_and_falls_back_to_win32(self, monkeypatch):
+        monkeypatch.setattr("orbifier.discord_db.sys.platform", "linux")
+        db = _make_db_with_games(SAMPLE_GAMES)
+        # Prefers native Linux exe when present
+        assert db.get_win32_executable(SAMPLE_GAMES[1]) == "dungeons"
+        all_exes = db.get_all_executables(SAMPLE_GAMES[1])
+        assert all_exes[0] == "dungeons"
+        assert "Dungeons.exe" in all_exes
+        # Falls back to win32 exe for Proton/Windows-only games
+        assert db.get_win32_executable(SAMPLE_GAMES[2]) == "FortniteClient-Win64-Shipping.exe"
+        # Skips Linux anti-cheat / launcher entries and picks real Linux binary
+        linux_game = {
+            "id": "99",
+            "name": "Linux Shooter",
+            "executables": [
+                {"os": "linux", "name": "shooter_be.x86_64"},
+                {"os": "linux", "name": "shooter_eac"},
+                {"os": "linux", "name": "shooter_launcher", "is_launcher": True},
+                {"os": "linux", "name": "bin/shooter.x86_64"},
+            ],
+        }
+        assert db.get_win32_executable(linux_game) == "bin/shooter.x86_64"
 
     def test_skips_anti_cheat_with_patterns(self):
         db = _make_db_with_games(SAMPLE_GAMES)

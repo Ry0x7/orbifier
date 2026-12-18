@@ -500,7 +500,7 @@ def _cmd_db_search(args, store: SessionStore) -> int:
 
     print_color(f"Found {len(matches)} games ({db.source}):", Colors.GREEN, bold=True)
     for idx, g in enumerate(matches, 1):
-        exe = db.get_win32_executable(g) or "no win32 exe"
+        exe = db.get_win32_executable(g) or ("no win32 exe" if sys.platform == "win32" else "no executable")
         print(f"  {idx:2d}. {g.get('name', 'Unknown'):<36s} [{g.get('id', '')}]  {exe}")
     return 0
 
@@ -1120,7 +1120,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     parser = argparse.ArgumentParser(
         prog="orbifier-cli",
-        description="Orbifier headless CLI – fast Discord quest spoofing, Quest Board, and live self-destruct timer control.",
+        description="Orbifier headless CLI – fast Discord quest spoofing, Quest Board, and live remaining time control.",
     )
     parser.add_argument("-V", "--version", action="version", version=f"Orbifier {config.VERSION}")
     _add_global_flags(parser, suppress=False)
@@ -1226,7 +1226,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_active.set_defaults(handler=_cmd_active)
 
     # 6. timer (ttl, autoclose)
-    p_timer = sub.add_parser("timer", aliases=["ttl", "autoclose"], parents=[shared], help="Change self-destruct / auto-close timer live")
+    p_timer = sub.add_parser("timer", aliases=["ttl", "autoclose"], parents=[shared], help="Change remaining time / auto-close timer live")
     p_timer.add_argument("target", help="Quest ID, name, or 'all'")
     p_timer.add_argument("values", nargs="*", help="Duration (15, +5, -5, 90s, 1h) and/or on/off")
     t_grp = p_timer.add_mutually_exclusive_group()

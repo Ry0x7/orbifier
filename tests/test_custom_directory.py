@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 
 import pytest
@@ -82,8 +83,11 @@ def test_delete_fake_game(tmp_path, monkeypatch):
     folder = out / "Sub"
     assert (folder / "_orbifier_timer.pyw").exists()
     runtime_dir = faker._source_runtime_dir(folder)
-    assert runtime_dir.is_dir()
-    assert runtime_dir.resolve() in instance.created_helpers
+    if sys.platform == "win32":
+        assert runtime_dir.is_dir()
+        assert runtime_dir.resolve() in instance.created_helpers
+    else:
+        assert not runtime_dir.exists()
 
     res = instance.delete_fake_game("Sub/game.exe", output_dir=out)
     assert res["executable"][1] is True
@@ -103,14 +107,18 @@ def test_delete_keeps_shared_runtime_while_another_fake_remains(tmp_path, monkey
     first = instance.create_fake_game("GameA.exe", output_dir=out)
     second = instance.create_fake_game("GameB.exe", output_dir=out)
     runtime_dir = faker._source_runtime_dir(out)
-    assert runtime_dir.is_dir()
+    if sys.platform == "win32":
+        assert runtime_dir.is_dir()
+    else:
+        assert not runtime_dir.exists()
     assert first.exists() and second.exists()
 
     instance.delete_fake_game("GameA.exe", output_dir=out)
     assert not first.exists()
     assert second.exists()
-    # The runtime folder is shared and may still be loaded by B's process.
-    assert runtime_dir.is_dir()
+    if sys.platform == "win32":
+        # The runtime folder is shared and may still be loaded by B's process.
+        assert runtime_dir.is_dir()
 
     res = instance.delete_fake_game("GameB.exe", output_dir=out)
     assert res["executable"][1] is True

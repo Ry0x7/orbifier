@@ -427,3 +427,22 @@ def test_find_game_opens_database(app, board):
 
     assert app.current == "database"
     assert app.db_query.get() == app.quest_board_results[0].app_name
+
+
+def test_quest_list_binds_x11_scroll_and_handles_scroll_events(app, monkeypatch):
+    assert app.quest_list.bind("<Button-4>")
+    assert app.quest_list.bind("<Button-5>")
+    assert app.quest_list.bind("<MouseWheel>")
+
+    scrolled = []
+    monkeypatch.setattr(app.quest_list, "yview_scroll", lambda n, what: scrolled.append((n, what)))
+
+    assert app._scroll_quest_list(SimpleNamespace(num=4, delta=0)) == "break"
+    assert app._scroll_quest_list(SimpleNamespace(num=5, delta=0)) == "break"
+    assert app._scroll_quest_list(SimpleNamespace(num=0, delta=-120)) == "break"
+    assert app._scroll_quest_list(SimpleNamespace(num=0, delta=1)) == "break"
+    assert scrolled == [(-1, "units"), (1, "units"), (1, "units"), (-1, "units")]
+
+    monkeypatch.setattr(gui.sys, "platform", "linux")
+    assert "tray" not in app._keep_running_hint().lower()
+    assert "minimized" in app._keep_running_hint().lower()

@@ -26,9 +26,24 @@ except ImportError:
 
 # ── Registry helpers ──────────────────────────────────────────────────────────
 
+def _linux_steam_candidates() -> list[Path]:
+    """Return standard Steam installation roots on Linux."""
+    return [
+        Path("~/.steam/steam").expanduser(),
+        Path("~/.local/share/Steam").expanduser(),
+        Path("~/.var/app/com.valvesoftware.Steam/.local/share/Steam").expanduser(),
+        Path("~/snap/steam/common/.local/share/Steam").expanduser(),
+    ]
+
+
 def get_steam_path() -> Path | None:
-    """Read Steam installation path from Windows registry."""
-    if sys.platform != 'win32' or _winreg is None:
+    """Read Steam installation path from Windows registry or Linux standard paths."""
+    if sys.platform != 'win32':
+        for candidate in _linux_steam_candidates():
+            if (candidate / "steamapps").is_dir() or (candidate / "config").is_dir():
+                return candidate
+        return None
+    if _winreg is None:
         return None
     try:
         key = _winreg.OpenKey(_winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam")
@@ -40,9 +55,67 @@ def get_steam_path() -> Path | None:
         return fallback if fallback.exists() else None
 
 
+def _parse_loginusers_vdf(vdf_path: Path) -> str:
+    """Return the most recent SteamID64 from config/loginusers.vdf, or '0'."""
+    try:
+        text = vdf_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return "0"
+
+    users: list[tuple[bool, int, str]] = []
+    current_id: str | None = None
+    most_recent = False
+    timestamp = 0
+    brace_depth = 0
+
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line == "{":
+            brace_depth += 1
+            continue
+        if line == "}":
+            if brace_depth == 2 and current_id is not None:
+                users.append((most_recent, timestamp, current_id))
+                current_id = None
+                most_recent = False
+                timestamp = 0
+            brace_depth = max(0, brace_depth - 1)
+            continue
+
+        tokens = re.findall(r'"([^"]*)"', line)
+        if not tokens:
+            continue
+        if brace_depth == 1 and len(tokens) == 1 and tokens[0].isdigit() and len(tokens[0]) == 17:
+            current_id = tokens[0]
+            most_recent = False
+            timestamp = 0
+        elif brace_depth == 2 and current_id is not None and len(tokens) >= 2:
+            key_name = tokens[0].lower()
+            val = tokens[1]
+            if key_name == "mostrecent":
+                most_recent = val == "1"
+            elif key_name == "timestamp":
+                try:
+                    timestamp = int(val)
+                except ValueError:
+                    timestamp = 0
+
+    if not users:
+        return "0"
+    users.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return users[0][2]
+
+
 def get_steam_user_id() -> str:
-    """Read the currently logged-in Steam user ID from registry."""
-    if sys.platform != 'win32' or _winreg is None:
+    """Read the currently logged-in Steam user ID from registry or loginusers.vdf."""
+    if sys.platform != 'win32':
+        steam_path = get_steam_path()
+        if steam_path is None:
+            return "0"
+        return _parse_loginusers_vdf(steam_path / "config" / "loginusers.vdf")
+    if _winreg is None:
         return "0"
     try:
         key = _winreg.OpenKey(_winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam\ActiveProcess")
@@ -140,16 +213,69 @@ def _pick_windows_exe(launch: dict) -> str | None:
     return candidates[0][1]
 
 
+def _iter_linux_launch_exes(launch: dict):
+    """Yield (normalized_exe, entry) for Linux launch entries in numeric order."""
+    if not isinstance(launch, dict):
+        return
+    for key in sorted(launch.keys(), key=_launch_sort_key):
+        entry = launch[key]
+        if not isinstance(entry, dict):
+            continue
+        cfg = entry.get("config")
+        if not isinstance(cfg, dict):
+            cfg = {}
+        oslist = str(cfg.get("oslist", "") or "").lower()
+        if "linux" not in oslist:
+            continue
+        exe = str(entry.get("executable", "") or "").strip()
+        lower = exe.lower()
+        if not exe or "://" in exe or lower.endswith((".app", ".bat", ".cmd", ".exe")):
+            continue
+        yield exe.replace("\\", "/"), entry
+
+
+def _pick_linux_exe(launch: dict) -> str | None:
+    """Return the best native Linux executable from a SteamCMD launch dict.
+
+    Skips launchers, anti-cheat bootstrappers, installers, crash handlers, and
+    non-game tools/extras; ranks native binaries ahead of shell wrappers (.sh).
+    """
+    candidates = []
+    for idx, (exe, entry) in enumerate(_iter_linux_launch_exes(launch)):
+        launch_type = str(entry.get("type", "") or "").lower()
+        if launch_type in _SKIP_LAUNCH_TYPES or is_skipped_exe(exe):
+            continue
+        cfg = entry.get("config") if isinstance(entry.get("config"), dict) else {}
+        rank = (
+            bool(cfg.get("ownsdlc")),
+            bool(cfg.get("betakey")),
+            is_secondary_exe(exe),
+            exe.lower().endswith(".sh"),
+            launch_type not in ("", "default"),
+            idx,
+        )
+        candidates.append((rank, exe))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0])
+    return candidates[0][1]
+
+
 def _exe_from_launcher_name(launch: dict, installdir: str, name: str) -> str | None:
-    """Derive `<Game>.exe` from a matching `<Game>Launcher.exe` when SteamCMD
-    only lists a launcher (e.g. `MarathonLauncher.exe` -> `Marathon.exe`)."""
-    for exe, _entry in _iter_windows_launch_exes(launch):
+    """Derive `<Game>.exe` (or `<Game>` on Linux) from a matching launcher entry."""
+    entries = (
+        list(_iter_linux_launch_exes(launch)) + list(_iter_windows_launch_exes(launch))
+        if sys.platform.startswith("linux")
+        else list(_iter_windows_launch_exes(launch))
+    )
+    for exe, _entry in entries:
         base = exe.rsplit("/", 1)[-1]
-        stem = base[:-4]
+        is_exe = base.lower().endswith(".exe")
+        stem = base[:-4] if is_exe else base
         stripped = _LAUNCHER_SUFFIX_RE.sub("", stem).strip(" _-.")
         if not stripped or stripped.lower() == stem.lower():
             continue
-        candidate = f"{stripped}.exe"
+        candidate = f"{stripped}.exe" if is_exe else stripped
         if is_skipped_exe(candidate):
             continue
         if (textmatch.match_score(stripped, installdir) != textmatch.NO_MATCH
@@ -237,6 +363,13 @@ def fetch_steam_app_info(appid: int, *, quiet: bool = False) -> dict | None:
         known      = known_steam_app(appid)
         if known:
             executable = known["executable"]
+        elif sys.platform.startswith("linux"):
+            executable = (
+                _pick_linux_exe(launch)
+                or _pick_windows_exe(launch)
+                or _exe_from_launcher_name(launch, installdir, name)
+                or sanitize_installdir(installdir)
+            )
         else:
             executable = (
                 _pick_windows_exe(launch)
@@ -408,9 +541,14 @@ def generate_appmanifest(appid, name, installdir, steam_path, depot_id=None,
     if manifest_mode not in ("legacy", "installed"):
         raise ValueError("Choose installed or legacy manifest mode.")
     name = name.replace('"', "'").replace("\\", "/").replace("\n", " ").replace("\r", " ")
+    steam_root = get_steam_path() or steamapps_path(steam_path).parent
+    if sys.platform == "win32":
+        launcher = str(steam_root / "steam.exe").replace("/", "\\\\")
+    else:
+        launcher = str(steam_root / "steam.sh")
     acf_content = _ACF_TEMPLATE.format(
         appid=appid,
-        launcher=str((get_steam_path() or steamapps_path(steam_path).parent) / "steam.exe").replace("/", "\\\\"),
+        launcher=launcher,
         name=name.replace('"', "'"),
         installdir=sanitize_installdir(installdir),  # must match steam_fake_exe_path
         owner=get_steam_user_id(),
@@ -465,7 +603,7 @@ def executable_path(directory: Path, executable: str) -> Path:
              for p in raw.split("/") if p]
     if not parts or parts[-1] in (".", ".."):
         raise ValueError("Enter an executable filename (for example, fc27.exe).")
-    if not parts[-1].lower().endswith(".exe"):
+    if sys.platform == "win32" and not parts[-1].lower().endswith(".exe"):
         parts[-1] += ".exe"
     base = Path(directory).expanduser().resolve()
     target = base.joinpath(*parts).resolve()
@@ -653,10 +791,12 @@ def _prompt_app_info_manually(appid: int) -> dict:
     """Fallback: ask user to type Steam app info."""
     print_color("[!] Could not fetch Steam app info.", Colors.YELLOW)
     print_color("[*] Enter the details manually:", Colors.CYAN)
+    default_exe = "Game.exe" if sys.platform == "win32" else "Game"
+    exe_example = "Bin/Game.exe" if sys.platform == "win32" else "bin/game or Game.exe"
     return {
         "name":       input(f"  {Colors.BOLD}Game name{Colors.RESET}: ").strip() or f"App {appid}",
         "installdir": input(f"  {Colors.BOLD}Install folder{Colors.RESET} (under steamapps/common): ").strip() or f"App{appid}",
-        "executable": input(f"  {Colors.BOLD}Executable{Colors.RESET} (for example, Bin/Game.exe): ").strip() or "Game.exe",
+        "executable": input(f"  {Colors.BOLD}Executable{Colors.RESET} (for example, {exe_example}): ").strip() or default_exe,
         "depot_id":   None,
     }
 

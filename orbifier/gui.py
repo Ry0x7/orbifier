@@ -399,6 +399,10 @@ def _pick_font_family(root) -> tuple:
     for family, size in FONT_CANDIDATES:
         if family in families:
             return (family, size)
+    if sys.platform != "win32":
+        for family in ("DejaVu Sans Mono", "Liberation Mono", "Ubuntu Mono", "Monospace"):
+            if family in families:
+                return (family, FONT_FALLBACK[1])
     return FONT_FALLBACK
 
 
@@ -813,8 +817,9 @@ class OrbifierApp:
 
         self.settings_output = tk.StringVar(value=str(config.OUTPUT_DIR or ""))
         self._directory_row(frame, self.settings_output, "DEFAULT OUTPUT FOLDER")
+        sep = "\\" if sys.platform == "win32" else "/"
         self._label(self._row(frame, pady=2),
-                    f"Blank uses Desktop\\{config.FAKE_EXE_DIR}.", fg=MUTED).pack(side="left")
+                    f"Blank uses Desktop{sep}{config.FAKE_EXE_DIR}.", fg=MUTED).pack(side="left")
 
         actions = self._row(frame, pady=14)
         PixelButton(actions, "SAVE", self.settings_save,
@@ -1001,7 +1006,8 @@ class OrbifierApp:
         game = self.db_results[sel[0]]
         exe_name = self.db_override.get().strip() or self.db.get_win32_executable(game)
         if not exe_name:
-            self.log("[!] No Windows executable for this game. Enter one in OVERRIDE EXE.", "warn")
+            no_exe = "No Windows executable" if sys.platform == "win32" else "No executable found"
+            self.log(f"[!] {no_exe} for this game. Enter one in OVERRIDE EXE.", "warn")
             return
         try:
             target = self.faker.game_path(exe_name, Path(self.output_directory.get()))
@@ -1054,7 +1060,8 @@ class OrbifierApp:
         override = self.db_override.get().strip()
         exe_name = override or self.db.get_win32_executable(game)
         if not exe_name:
-            self.log("[!] No Windows executable. Enter one in OVERRIDE EXE.", "warn")
+            no_exe = "No Windows executable" if sys.platform == "win32" else "No executable found"
+            self.log(f"[!] {no_exe}. Enter one in OVERRIDE EXE.", "warn")
             return
         output_dir = Path(self.output_directory.get())
         try:
@@ -1156,10 +1163,9 @@ class OrbifierApp:
         quest_scroll.pack(side="right", fill="y", padx=(4, 0))
         self.quest_list.pack(side="left", fill="both", expand=True)
         self.quest_list.bind("<<ListboxSelect>>", self._quest_selection_changed)
-        self.quest_list.bind(
-            "<MouseWheel>",
-            lambda e: self.quest_list.yview_scroll(int(-e.delta / 120), "units"),
-        )
+        self.quest_list.bind("<MouseWheel>", self._scroll_quest_list)
+        self.quest_list.bind("<Button-4>", self._scroll_quest_list)
+        self.quest_list.bind("<Button-5>", self._scroll_quest_list)
 
         self.quest_detail_var = tk.StringVar(
             value="Select a quest to see its app ID, reward, and launch options."
@@ -1192,6 +1198,22 @@ class OrbifierApp:
         self.quest_find_btn.pack(side="right", padx=6)
         self.quest_find_btn.set_enabled(False)
         return frame
+
+    def _scroll_quest_list(self, event):
+        """Scroll the Quest Board list on Windows, macOS, and X11/Linux."""
+        num = getattr(event, "num", None)
+        if num == 4:
+            self.quest_list.yview_scroll(-1, "units")
+            return "break"
+        if num == 5:
+            self.quest_list.yview_scroll(1, "units")
+            return "break"
+        delta = getattr(event, "delta", 0)
+        if delta:
+            step = int(-delta / 120) or (-1 if delta > 0 else 1)
+            self.quest_list.yview_scroll(step, "units")
+            return "break"
+        return None
 
     def _resize_quest_detail(self, event):
         """Keep the quest detail and status text inside the window width."""
@@ -1373,7 +1395,8 @@ class OrbifierApp:
                             if candidates > 1 else "")
                     desktop = exe + more
                 else:
-                    desktop = "No Windows executable. Try Steam launch or OPEN DATABASE."
+                    no_exe = "No Windows executable" if sys.platform == "win32" else "No executable found"
+                    desktop = f"{no_exe}. Try Steam launch or OPEN DATABASE."
 
         tasks = quest.task_labels()
         if not quest.supported:
@@ -1463,7 +1486,7 @@ class OrbifierApp:
             self._refresh_quests()
             self.log(f"[OK] Launched {quest.name}.", "ok")
             self.log("[!] Discord must be running for detection to work.", "warn")
-            self.log("[*] Keep it running or in the tray until the quest completes.", "info")
+            self.log(self._keep_running_hint(), "info")
 
         self.run_task(f"Launching {quest.name}", work, done, self._refresh_quests)
 
@@ -1546,12 +1569,23 @@ class OrbifierApp:
         )
 
     # ── Manual ────────────────────────────────────────────────────────────────
+    @staticmethod
+    def _keep_running_hint() -> str:
+        if sys.platform == "win32":
+            return "[*] Keep it running or in the tray until the quest completes."
+        return "[*] Keep it running (or minimized) until the quest completes."
+
     def _build_manual(self) -> tk.Frame:
         frame = self._screen("MANUAL EXE")
         self._directory_row(frame, self.output_directory, "OUTPUT FOLDER")
+        examples = (
+            "Examples: TslGame.exe (PUBG), League of Legends.exe, Overwatch.exe"
+            if sys.platform == "win32"
+            else "Examples: cs2, dota2, TslGame.exe (Proton)"
+        )
         for line, fg in (
             ("Enter the exact executable name Discord expects.", TEXT),
-            ("Examples: TslGame.exe (PUBG), League of Legends.exe, Overwatch.exe", MUTED),
+            (examples, MUTED),
             ("Copy the name from the game's install folder.", MUTED),
         ):
             self._label(self._row(frame, pady=2), line, fg=fg).pack(side="left")
@@ -1696,7 +1730,7 @@ class OrbifierApp:
                               cleanup_root=output_dir)
             self.log(done_msg, "ok")
             self.log("[!] Discord must be running for detection to work.", "warn")
-            self.log("[*] Keep it running or in the tray until the quest completes.", "info")
+            self.log(self._keep_running_hint(), "info")
 
         self.run_task(f"Creating {exe_name}", work, done)
 
@@ -1965,7 +1999,7 @@ class OrbifierApp:
                               cleanup_root=steam.steamapps_path(steam_path) / "common")
             self.log(f"[OK] Launched {info['name']} through Steam.", "ok")
             self.log("[!] Discord must be running for detection to work.", "warn")
-            self.log("[*] Keep it running or in the tray until the quest completes.", "info")
+            self.log(self._keep_running_hint(), "info")
 
         self.run_task("Preparing Steam files", work, done)
 

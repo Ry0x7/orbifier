@@ -32,6 +32,7 @@ def runtime_sources(tmp_path, monkeypatch):
     tk_dir.mkdir()
     (tk_dir / "tk.tcl").write_text("tk library", encoding="utf-8")
 
+    monkeypatch.setattr(faker.sys, "platform", "win32")
     monkeypatch.setattr(faker, "_source_runtime_files", lambda: list(files))
     monkeypatch.setattr(faker, "_source_tcl_dirs", lambda: (tcl_dir, tk_dir))
     return files

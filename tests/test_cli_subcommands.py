@@ -558,3 +558,11 @@ def test_e2e_live_headless_launch_live_timer_update_and_stop(tmp_path, monkeypat
             store.stop("all", clean_files=True)
         except Exception:
             pass
+
+
+def test_cli_help_uses_remaining_time_wording():
+    help_text = " ".join(cli.build_parser().format_help().split())
+    assert "live remaining time control" in help_text
+    assert "Change remaining time / auto-close timer live" in help_text
+    assert "self-destruct timer" not in help_text
+    assert "Change self-destruct" not in help_text
