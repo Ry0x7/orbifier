@@ -32,6 +32,16 @@ def test_embedded_timer_defaults_to_fifteen():
     assert "DEFAULT_MINS = 15" in headless_timer.HEADLESS_TIMER_PYW_CODE
 
 
+def test_timer_and_embedded_timer_share_linux_ui_fonts():
+    import sys
+    expected_ui = "Segoe UI" if sys.platform == "win32" else "DejaVu Sans"
+    expected_mono = "Consolas" if sys.platform == "win32" else "DejaVu Sans Mono"
+    assert timer.UI_FONT == expected_ui
+    assert timer.MONO_FONT == expected_mono
+    assert 'UI_FONT       = "Segoe UI" if sys.platform == "win32" else "DejaVu Sans"' in faker._TIMER_PYW_CODE
+    assert 'MONO_FONT     = "Consolas" if sys.platform == "win32" else "DejaVu Sans Mono"' in faker._TIMER_PYW_CODE
+
+
 def test_launch_uses_configured_timer_default(tmp_path, monkeypatch):
     exe = tmp_path / "Game.exe"
     exe.write_bytes(b"x")
