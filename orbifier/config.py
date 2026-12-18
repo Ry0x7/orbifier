@@ -34,7 +34,7 @@ def _get(name: str, default):
 
 
 # ── App identity ──────────────────────────────────────────────────────────────
-VERSION   = _get("VERSION",   "1.11.0")
+VERSION   = _get("VERSION",   "1.13.0")
 DEVELOPER = _get("DEVELOPER", "Ry0x7")
 
 # ── GitHub repo ───────────────────────────────────────────────────────────────
