@@ -175,7 +175,7 @@ def auto_update() -> None:
 
     # 4. Download + replace. Stage the download next to the running exe so
     # the final rename stays on one volume (renames across drives fail).
-    print_color(f"[UPDATE] New version available: {config.VERSION} → {tag}", Colors.GREEN, bold=True)
+    print_color(f"[UPDATE] New version available: {config.VERSION} -> {tag}", Colors.GREEN, bold=True)
     tmp: Path | None = None
     try:
         loading_animation(f"Downloading {asset['name']}", 2.0)
