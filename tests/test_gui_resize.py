@@ -111,6 +111,7 @@ def test_tray_icon_is_supported_and_pystray_lifecycle(monkeypatch):
     fake_pystray.MenuItem = lambda text, action, default=False: (text, action, default)
 
     monkeypatch.setattr("orbifier.tray.importlib.util.find_spec", lambda name: object())
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
     monkeypatch.setitem(sys.modules, "PIL", fake_pil)
     monkeypatch.setitem(sys.modules, "PIL.Image", fake_pil_img)
     monkeypatch.setitem(sys.modules, "pystray", fake_pystray)
@@ -138,3 +139,57 @@ def test_gui_hide_to_tray_falls_back_to_iconify_when_unsupported(app, monkeypatc
     monkeypatch.setattr(app.root, "iconify", lambda: iconified.append(True))
     app.hide_to_tray()
     assert iconified == [True]
+
+
+def test_tray_icon_wayland_without_gi_is_unsupported(monkeypatch):
+    import sys
+    from orbifier.tray import TrayIcon
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-1")
+    monkeypatch.delenv("PYSTRAY_BACKEND", raising=False)
+    monkeypatch.setattr(
+        "orbifier.tray.importlib.util.find_spec",
+        lambda name: None if name == "gi" else object(),
+    )
+    assert TrayIcon.is_supported() is False
+
+
+def test_tray_icon_stops_when_xorg_docking_fails(monkeypatch):
+    import sys
+    import types
+    from orbifier.tray import TrayIcon
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.setattr("orbifier.tray.importlib.util.find_spec", lambda name: None if name == "gi" else object())
+
+    fake_pil_img = types.SimpleNamespace(open=lambda p: "img", new=lambda *a: "blank_img")
+    fake_pil = types.ModuleType("PIL")
+    fake_pil.Image = fake_pil_img
+
+    class UnmanagedXorgIcon:
+        _systray_manager = None
+
+        def __init__(self, name, image, title, menu):
+            self.visible = False
+
+        def run(self, setup=None):
+            if setup:
+                setup(self)
+
+        def stop(self):
+            pass
+
+    fake_pystray = types.ModuleType("pystray")
+    fake_pystray.Icon = UnmanagedXorgIcon
+    fake_pystray.Menu = lambda *items: items
+    fake_pystray.MenuItem = lambda text, action, default=False: (text, action, default)
+
+    monkeypatch.setitem(sys.modules, "PIL", fake_pil)
+    monkeypatch.setitem(sys.modules, "PIL.Image", fake_pil_img)
+    monkeypatch.setitem(sys.modules, "pystray", fake_pystray)
+
+    tray = TrayIcon(tooltip="Orbifier")
+    tray.start()
+    assert tray._running is False

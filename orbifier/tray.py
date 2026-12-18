@@ -3,6 +3,7 @@ tray.py – System tray icon (Windows ctypes, optional pystray on Linux/macOS).
 """
 
 import importlib.util
+import os
 import sys
 import ctypes
 import threading
@@ -83,10 +84,20 @@ class TrayIcon:
         """True when a system tray backend is available on this platform."""
         if sys.platform == "win32":
             return True
-        return (
-            importlib.util.find_spec("pystray") is not None
-            and importlib.util.find_spec("PIL.Image") is not None
-        )
+        if (
+            importlib.util.find_spec("pystray") is None
+            or importlib.util.find_spec("PIL.Image") is None
+        ):
+            return False
+        # On Wayland (even with XWayland DISPLAY set), pystray's _xorg backend
+        # requires an XEmbed tray which is usually absent; require PyGObject/AppIndicator.
+        if (
+            os.environ.get("WAYLAND_DISPLAY")
+            and not os.environ.get("PYSTRAY_BACKEND")
+            and importlib.util.find_spec("gi") is None
+        ):
+            return False
+        return True
 
     def __init__(
         self,
@@ -137,6 +148,8 @@ class TrayIcon:
         return Image.new("RGBA", (64, 64), (0, 229, 255, 255))
 
     def _start_pystray(self) -> None:
+        if not os.environ.get("PYSTRAY_BACKEND") and importlib.util.find_spec("gi") is not None:
+            os.environ.setdefault("PYSTRAY_BACKEND", "appindicator")
         import pystray
 
         image = self._load_pil_image()
@@ -149,11 +162,27 @@ class TrayIcon:
         self._running = True
         self._ready_event = threading.Event()
 
-        def _runner():
+        def _setup(ic):
             try:
-                icon.run(setup=lambda ic: (setattr(ic, "visible", True), self._ready_event.set()))
+                ic.visible = True
+                if hasattr(ic, "_systray_manager") and not getattr(ic, "_systray_manager", None):
+                    raise RuntimeError("No X11 system tray manager available")
             except Exception:
                 self._running = False
+                self._pystray_icon = None
+                try:
+                    ic.stop()
+                except Exception:
+                    pass
+            finally:
+                self._ready_event.set()
+
+        def _runner():
+            try:
+                icon.run(setup=_setup)
+            except Exception:
+                self._running = False
+                self._pystray_icon = None
                 self._ready_event.set()
 
         self._thread = threading.Thread(target=_runner, daemon=True)
