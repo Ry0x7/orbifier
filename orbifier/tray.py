@@ -11,6 +11,8 @@ from ctypes import wintypes
 from pathlib import Path
 from typing import Callable, Optional
 
+from .sni_tray import StatusNotifierTray
+
 if sys.platform == "win32":
     user32 = ctypes.windll.user32
     kernel32 = ctypes.windll.kernel32
@@ -84,6 +86,8 @@ class TrayIcon:
         """True when a system tray backend is available on this platform."""
         if sys.platform == "win32":
             return True
+        if StatusNotifierTray.is_available():
+            return True
         if (
             importlib.util.find_spec("pystray") is None
             or importlib.util.find_spec("PIL.Image") is None
@@ -113,6 +117,7 @@ class TrayIcon:
 
         self._hwnd = None
         self._pystray_icon = None
+        self._sni = None
         self._thread = None
         self._running = False
         self._wndproc_ref = None
@@ -121,9 +126,24 @@ class TrayIcon:
         if self._running:
             return
         if sys.platform != "win32":
+            if StatusNotifierTray.is_available():
+                sni = StatusNotifierTray(
+                    tooltip=self.tooltip,
+                    icon_path=self.icon_path,
+                    on_open=self.on_open,
+                    on_exit=self.on_exit,
+                )
+                if sni.start():
+                    self._sni = sni
+                    self._running = True
+                    return
             if not self.is_supported():
                 return
-            self._start_pystray()
+            if (
+                importlib.util.find_spec("pystray") is not None
+                and importlib.util.find_spec("PIL.Image") is not None
+            ):
+                self._start_pystray()
             return
         self._running = True
         self._ready_event = threading.Event()
@@ -193,6 +213,12 @@ class TrayIcon:
         if not self._running:
             return
         self._running = False
+        if self._sni is not None:
+            try:
+                self._sni.stop()
+            except Exception:
+                pass
+            self._sni = None
         if self._pystray_icon is not None:
             try:
                 self._pystray_icon.stop()
@@ -210,6 +236,11 @@ class TrayIcon:
 
     def update_tooltip(self, text: str) -> None:
         self.tooltip = text[:127]
+        if self._sni is not None and self._running:
+            try:
+                self._sni.update_tooltip(self.tooltip)
+            except Exception:
+                pass
         if self._pystray_icon is not None and self._running:
             try:
                 self._pystray_icon.title = self.tooltip

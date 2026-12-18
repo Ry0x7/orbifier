@@ -77,9 +77,11 @@ def test_missing_tkinter_prints_helpful_message(monkeypatch, capsys):
 def test_tray_icon_is_supported_and_pystray_lifecycle(monkeypatch):
     import sys
     import types
+    from orbifier.sni_tray import StatusNotifierTray
     from orbifier.tray import TrayIcon
 
     monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(StatusNotifierTray, "is_available", staticmethod(lambda: False))
     monkeypatch.setattr("orbifier.tray.importlib.util.find_spec", lambda name: None)
     assert TrayIcon.is_supported() is False
 
@@ -143,9 +145,11 @@ def test_gui_hide_to_tray_falls_back_to_iconify_when_unsupported(app, monkeypatc
 
 def test_tray_icon_wayland_without_gi_is_unsupported(monkeypatch):
     import sys
+    from orbifier.sni_tray import StatusNotifierTray
     from orbifier.tray import TrayIcon
 
     monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(StatusNotifierTray, "is_available", staticmethod(lambda: False))
     monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-1")
     monkeypatch.delenv("PYSTRAY_BACKEND", raising=False)
     monkeypatch.setattr(
@@ -158,9 +162,11 @@ def test_tray_icon_wayland_without_gi_is_unsupported(monkeypatch):
 def test_tray_icon_stops_when_xorg_docking_fails(monkeypatch):
     import sys
     import types
+    from orbifier.sni_tray import StatusNotifierTray
     from orbifier.tray import TrayIcon
 
     monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(StatusNotifierTray, "is_available", staticmethod(lambda: False))
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
     monkeypatch.setattr("orbifier.tray.importlib.util.find_spec", lambda name: None if name == "gi" else object())
 
@@ -193,3 +199,50 @@ def test_tray_icon_stops_when_xorg_docking_fails(monkeypatch):
     tray = TrayIcon(tooltip="Orbifier")
     tray.start()
     assert tray._running is False
+
+
+def test_sni_tray_decodes_orbifier_png_and_delegates(monkeypatch):
+    import sys
+    from pathlib import Path
+    from orbifier.sni_tray import StatusNotifierTray, _decode_png_argb32
+    from orbifier.tray import TrayIcon
+
+    png = Path(__file__).resolve().parent.parent / "docs" / "orbifier.png"
+    decoded = _decode_png_argb32(png)
+    assert decoded is not None
+    w, h, argb = decoded
+    assert (w, h) == (256, 256)
+    assert len(argb) == 256 * 256 * 4
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(StatusNotifierTray, "is_available", staticmethod(lambda: True))
+    events = []
+
+    class FakeSNI:
+        is_available = staticmethod(lambda: True)
+
+        def __init__(self, **kw):
+            events.append(("init", kw["tooltip"]))
+
+        def start(self):
+            events.append("start")
+            return True
+
+        def update_tooltip(self, text):
+            events.append(("tip", text))
+
+        def stop(self):
+            events.append("stop")
+
+    monkeypatch.setattr("orbifier.tray.StatusNotifierTray", FakeSNI)
+    tray = TrayIcon(tooltip="Orbifier")
+    tray.start()
+    assert tray._running is True
+    tray.update_tooltip("Orbifier (1 active quest)")
+    tray.stop()
+    assert events == [
+        ("init", "Orbifier"),
+        "start",
+        ("tip", "Orbifier (1 active quest)"),
+        "stop",
+    ]
