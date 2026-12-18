@@ -72,3 +72,69 @@ def test_missing_tkinter_prints_helpful_message(monkeypatch, capsys):
     err = capsys.readouterr().err
     assert "python3-tk" in err
     assert "--cli" in err
+
+
+def test_tray_icon_is_supported_and_pystray_lifecycle(monkeypatch):
+    import sys
+    import types
+    from orbifier.tray import TrayIcon
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr("orbifier.tray.importlib.util.find_spec", lambda name: None)
+    assert TrayIcon.is_supported() is False
+
+    # Simulate pystray + PIL available
+    fake_pil_img = types.SimpleNamespace(open=lambda p: "img", new=lambda *a: "blank_img")
+    fake_pil = types.ModuleType("PIL")
+    fake_pil.Image = fake_pil_img
+
+    stopped = []
+
+    class FakePystrayIcon:
+        def __init__(self, name, image, title, menu):
+            self.name = name
+            self.image = image
+            self.title = title
+            self.menu = menu
+            self.visible = False
+
+        def run(self, setup=None):
+            if setup:
+                setup(self)
+
+        def stop(self):
+            stopped.append(True)
+
+    fake_pystray = types.ModuleType("pystray")
+    fake_pystray.Icon = FakePystrayIcon
+    fake_pystray.Menu = lambda *items: items
+    fake_pystray.MenuItem = lambda text, action, default=False: (text, action, default)
+
+    monkeypatch.setattr("orbifier.tray.importlib.util.find_spec", lambda name: object())
+    monkeypatch.setitem(sys.modules, "PIL", fake_pil)
+    monkeypatch.setitem(sys.modules, "PIL.Image", fake_pil_img)
+    monkeypatch.setitem(sys.modules, "pystray", fake_pystray)
+
+    assert TrayIcon.is_supported() is True
+    tray = TrayIcon(tooltip="Orbifier (1 active quest)")
+    tray.start()
+    assert tray._running is True
+    tray.update_tooltip("Orbifier (2 active quests)")
+    assert tray._pystray_icon.title == "Orbifier (2 active quests)"
+    tray.stop()
+    assert tray._running is False
+    assert stopped == [True]
+
+
+def test_gui_hide_to_tray_falls_back_to_iconify_when_unsupported(app, monkeypatch):
+    import sys
+    from orbifier.tray import TrayIcon
+
+    if sys.platform == "win32":
+        pytest.skip("Linux/non-Windows minimize fallback check")
+
+    iconified = []
+    monkeypatch.setattr(TrayIcon, "is_supported", staticmethod(lambda: False))
+    monkeypatch.setattr(app.root, "iconify", lambda: iconified.append(True))
+    app.hide_to_tray()
+    assert iconified == [True]

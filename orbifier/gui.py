@@ -639,15 +639,20 @@ class OrbifierApp:
         except tk.TclError:
             pass
 
+    def _tray_button_label(self) -> str:
+        from .tray import TrayIcon
+        return "TRAY" if TrayIcon.is_supported() else "MINIMIZE"
+
     def hide_to_tray(self) -> None:
-        """Minimize the main Orbifier window to system tray."""
-        if sys.platform != "win32":
+        """Minimize the main Orbifier window to system tray (or taskbar if unavailable)."""
+        from .tray import TrayIcon
+
+        if sys.platform != "win32" and not TrayIcon.is_supported():
             self.root.iconify()
             return
         self._saved_geometry = self.root.geometry()
         self.root.withdraw()
         try:
-            from .tray import TrayIcon
             active = len(self.quests.quests)
             tip = f"Orbifier ({active} active quest{'s' if active != 1 else ''})"
 
@@ -657,7 +662,9 @@ class OrbifierApp:
             def _exit():
                 self.root.after(0, self.close)
 
-            icon_file = Path(__file__).parent.parent / "docs" / "orbifier.ico"
+            base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+            icon_name = "orbifier.ico" if sys.platform == "win32" else "orbifier.png"
+            icon_file = base / "docs" / icon_name
             self.tray = TrayIcon(
                 tooltip=tip,
                 icon_path=str(icon_file) if icon_file.exists() else None,
@@ -665,6 +672,10 @@ class OrbifierApp:
                 on_exit=_exit,
             )
             self.tray.start()
+            if not self.tray._running:
+                self.tray = None
+                self.root.deiconify()
+                self.root.iconify()
         except Exception as e:
             self.log(f"[!] Could not hide to tray: {e}", "warn")
             self.root.deiconify()
@@ -694,8 +705,9 @@ class OrbifierApp:
         if active_button:
             PixelButton(header, "ACTIVE", lambda: self.show("active"), width=120, height=40,
                         color=GREEN, scale=2).pack(side="right", padx=(0, 8))
-        PixelButton(header, "TRAY", self.hide_to_tray, width=90, height=40,
-                    color=CYAN, scale=2).pack(side="right", padx=(0, 8))
+        tray_label = self._tray_button_label()
+        PixelButton(header, tray_label, self.hide_to_tray, width=110 if tray_label == "MINIMIZE" else 90,
+                    height=40, color=CYAN, scale=2).pack(side="right", padx=(0, 8))
         tk.Frame(frame, bg=BORDER, height=PX).pack(side="top", fill="x", padx=12, pady=(0, 8))
         return frame
 
@@ -728,8 +740,9 @@ class OrbifierApp:
         frame = tk.Frame(self.host, bg=BG)
         top = tk.Frame(frame, bg=BG)
         top.pack(side="top", fill="x", pady=(14, 4), padx=12)
-        PixelButton(top, "TRAY", self.hide_to_tray, width=100, height=40,
-                    color=CYAN, scale=2).pack(side="right")
+        tray_label = self._tray_button_label()
+        PixelButton(top, tray_label, self.hide_to_tray, width=120 if tray_label == "MINIMIZE" else 100,
+                    height=40, color=CYAN, scale=2).pack(side="right")
         self.home_settings_button = PixelButton(
             top, "SETTINGS", lambda: self.show("settings"),
             width=140, height=40, color=YELLOW, scale=2)
