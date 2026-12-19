@@ -804,10 +804,10 @@ class OrbifierApp:
                        font=self.font_small).pack(side="left", padx=4)
 
         row = self._row(frame, pady=4)
-        self._label(row, "SELF-DESTRUCT DELAY (SEC)").pack(side="left")
+        self._label(row, "REMAINING TIME DELAY (SEC)").pack(side="left")
         self.settings_delay = self._entry(row, width=6)
         self.settings_delay.pack(side="left", padx=8, ipady=3)
-        tk.Label(row, text="Extra seconds after 00:00 before auto-close (0 = at 00:00).",
+        tk.Label(row, text="Extra remaining time after 00:00 (0 = at 00:00).",
                  bg=BG, fg=MUTED, font=self.font_small).pack(side="left", padx=4)
 
         row = self._row(frame, pady=4)
@@ -859,7 +859,7 @@ class OrbifierApp:
         self.settings_minutes.delete(0, "end")
         self.settings_minutes.insert(0, f"{config.QUEST_MINUTES:g}")
         self.settings_delay.delete(0, "end")
-        self.settings_delay.insert(0, f"{config.self_destruct_delay_s():g}")
+        self.settings_delay.insert(0, f"{config.remaining_time_delay_s():g}")
         self.settings_autoclose.set(bool(config.AUTO_CLOSE))
         self.settings_autoclean.set(bool(config.AUTO_CLEAN))
         self.settings_close_on_exit.set(bool(config.CLOSE_QUESTS_ON_EXIT))
@@ -871,7 +871,7 @@ class OrbifierApp:
         """Validate, persist, then apply the on-screen settings."""
         values = {
             "QUEST_MINUTES": self.settings_minutes.get().strip(),
-            "SELF_DESTRUCT_DELAY": self.settings_delay.get().strip(),
+            "REMAINING_TIME_DELAY": self.settings_delay.get().strip(),
             "AUTO_CLOSE": self.settings_autoclose.get(),
             "AUTO_CLEAN": self.settings_autoclean.get(),
             "CLOSE_QUESTS_ON_EXIT": self.settings_close_on_exit.get(),

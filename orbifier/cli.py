@@ -209,7 +209,7 @@ def _record_payload(rec: ActiveQuestRecord, *, now: float | None = None, alive: 
         "remaining_s": round(rem, 1),
         "remaining": format_mmss(rem),
         "duration_s": round(rec.duration_s, 1),
-        "self_destruct_delay_s": round(rec.self_destruct_delay_s, 1),
+        "remaining_time_delay_s": round(rec.remaining_time_delay_s, 1),
         "auto_close": rec.auto_close,
     }
 
@@ -449,7 +449,7 @@ def _cmd_quests_launch(args, store: SessionStore) -> int:
         cleanup_files=helpers,
         cleanup_extra=extra,
         kind=result.kind,
-        self_destruct_delay_s=getattr(result, "self_destruct_delay_s", 0.0),
+        remaining_time_delay_s=getattr(result, "remaining_time_delay_s", 0.0),
     )
 
     if getattr(args, "wait", False):
@@ -1056,7 +1056,7 @@ def _cmd_config(args, store: SessionStore) -> int:
             val = vals[key]
             if key == "QUEST_MINUTES":
                 display = f"{val:g} min"
-            elif key == "SELF_DESTRUCT_DELAY":
+            elif key == "REMAINING_TIME_DELAY":
                 display = f"{val:g}s after 00:00"
             else:
                 display = val if val != "" else "(Desktop default)"
@@ -1252,7 +1252,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_c_show.set_defaults(handler=_cmd_config, config_action="show")
 
     p_c_set = c_sub.add_parser("set", parents=[shared], help="Set and persist a setting")
-    p_c_set.add_argument("key", help="Setting name or alias (minutes, self-destruct-delay, auto-close, auto-clean, close-on-exit, output-dir, check-updates)")
+    p_c_set.add_argument("key", help="Setting name or alias (minutes, remaining-time-delay, auto-close, auto-clean, close-on-exit, output-dir, check-updates)")
     p_c_set.add_argument("value", help="New value")
     p_c_set.set_defaults(handler=_cmd_config, config_action="set")
 

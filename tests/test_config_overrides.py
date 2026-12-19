@@ -2,8 +2,8 @@ from orbifier import config
 
 
 def test_new_keys_have_expected_defaults():
-    assert config.SELF_DESTRUCT_DELAY == 15
-    assert config.self_destruct_delay_s() == 15.0
+    assert config.REMAINING_TIME_DELAY == 15
+    assert config.remaining_time_delay_s() == 15.0
     assert config.CLOSE_QUESTS_ON_EXIT is True
     assert config.OUTPUT_DIR == ""
     assert config.CHECK_UPDATES is True

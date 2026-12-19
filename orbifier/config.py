@@ -80,7 +80,11 @@ SLEEP_LONG         = _get("SLEEP_LONG",         2.0)
 FAKE_EXE_DIR       = _get("FAKE_EXE_DIR",       "Win64")
 MAX_SEARCH_RESULTS = _get("MAX_SEARCH_RESULTS", 50)
 QUEST_MINUTES      = _get("QUEST_MINUTES",      15)  # countdown shown in ACTIVE QUESTS
-SELF_DESTRUCT_DELAY = _get("SELF_DESTRUCT_DELAY", 15)  # seconds after 00:00 before auto-close self-destructs
+# Legacy SELF_DESTRUCT_DELAY in an old settings.py still works as the fallback.
+REMAINING_TIME_DELAY = _get(
+    "REMAINING_TIME_DELAY",
+    getattr(_user, "SELF_DESTRUCT_DELAY", 15) if _user else 15,
+)  # extra remaining-time seconds after 00:00 before the process auto-closes
 AUTO_CLOSE         = _get("AUTO_CLOSE",         True)
 AUTO_CLEAN         = _get("AUTO_CLEAN",         True)
 CLOSE_QUESTS_ON_EXIT = _get("CLOSE_QUESTS_ON_EXIT", True)
@@ -96,15 +100,15 @@ def apply_overrides(values: dict) -> None:
         _overrides[key] = value
 
 
-def self_destruct_delay_s() -> float:
+def remaining_time_delay_s() -> float:
     """Extra seconds between the quest countdown hitting 00:00 and auto-close.
 
     The delay rides alongside ``duration_s`` (which stays the clean quest
-    time) so a 15-minute quest self-destructs at 15m15s without anyone
+    time) so a 15-minute quest closes at 15m15s without anyone
     typing 15.25 minutes. Hand-edited junk falls back to the 15s default.
     """
     try:
-        value = float(SELF_DESTRUCT_DELAY)
+        value = float(REMAINING_TIME_DELAY)
     except (TypeError, ValueError):
         return 15.0
     if not math.isfinite(value):

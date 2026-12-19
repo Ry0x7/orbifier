@@ -60,9 +60,9 @@ def test_launch_uses_configured_timer_default(tmp_path, monkeypatch):
     assert default_proc is not None
     timer_proc = next(p for p in launched if "--duration" in p.args)
     assert timer_proc.args[timer_proc.args.index("--duration") + 1] == "900"
-    # The clean 15m duration rides alongside the 15s self-destruct delay.
+    # The clean 15m duration rides alongside the 15s remaining time delay.
     assert timer_proc.args[
-        timer_proc.args.index("--self-destruct-delay") + 1] == "15"
+        timer_proc.args.index("--remaining-time-delay") + 1] == "15"
 
     launched.clear()
     monkeypatch.setattr(config, "QUEST_MINUTES", 25)
@@ -80,7 +80,7 @@ def test_timer_tk_none_fallback_stops_watched_pid_on_expiry(monkeypatch):
     monkeypatch.setattr(
         timer.sys,
         "argv",
-        ["timer.py", "--duration", "0.01", "--auto-close", "1", "--self-destruct-delay", "0", "--watch-pid", "9876"],
+        ["timer.py", "--duration", "0.01", "--auto-close", "1", "--remaining-time-delay", "0", "--watch-pid", "9876"],
     )
     timer.run_timer()
     assert stopped == [9876]

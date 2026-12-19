@@ -80,16 +80,16 @@ class TestQuestTracker:
         assert tracker.status(q) == DONE
         assert tracker.remaining(q) == 0
 
-    def test_self_destruct_delay_grace_after_countdown(self, tmp_path):
-        # Countdown hits 00:00 at 60s, but auto-close self-destruct is at 75s.
+    def test_remaining_time_delay_grace_after_countdown(self, tmp_path):
+        # Countdown hits 00:00 at 60s, but auto-close remaining time is at 75s.
         tracker, clock = make_tracker(60)
         cf = tmp_path / "quest.json"
         q = tracker.add(
             "Game.exe", FakeProc(), duration_s=60, auto_close=True,
-            control_file=cf, wall_started=5000.0, self_destruct_delay_s=15,
+            control_file=cf, wall_started=5000.0, remaining_time_delay_s=15,
         )
         tracker.set_auto_close(q, True)  # syncs the control file
-        assert json.loads(cf.read_text(encoding="utf-8"))["self_destruct_delay_s"] == 15.0
+        assert json.loads(cf.read_text(encoding="utf-8"))["remaining_time_delay_s"] == 15.0
         clock.now += 60
         assert tracker.remaining(q) == 0
         assert tracker.effective_remaining(q) == 15.0
@@ -98,11 +98,11 @@ class TestQuestTracker:
         assert tracker.effective_remaining(q) == 0.0
         assert tracker.status(q) == DONE
 
-    def test_self_destruct_delay_ignored_without_auto_close(self):
+    def test_remaining_time_delay_ignored_without_auto_close(self):
         tracker, clock = make_tracker(60)
         q = tracker.add(
             "Game.exe", FakeProc(), duration_s=60, auto_close=False,
-            self_destruct_delay_s=15,
+            remaining_time_delay_s=15,
         )
         clock.now += 60
         assert tracker.status(q) == DONE
@@ -351,7 +351,7 @@ class TestQuestTracker:
         assert q.auto_close is False
         assert json.loads(cf.read_text(encoding="utf-8")) == {
             "duration_s": 800.0, "started": 5000.0, "auto_close": False, "stop": False,
-            "self_destruct_delay_s": 0.0,
+            "remaining_time_delay_s": 0.0,
         }
 
         # Extend by +5m -> remaining 900s
@@ -394,7 +394,7 @@ class TestQuestTracker:
         tracker.stop(q, clean_files=False)
         assert seen_before_stop == [{
             "duration_s": 600.0, "started": 2000.0, "auto_close": True, "stop": True,
-            "self_destruct_delay_s": 0.0,
+            "remaining_time_delay_s": 0.0,
         }]
         assert not cf.exists()
         assert exe.exists()

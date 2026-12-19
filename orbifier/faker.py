@@ -82,9 +82,9 @@ def _stop_watched_pid(pid):
         pass
 
 
-def _run_headless_fallback(duration_s, started, auto_close, self_destruct_delay_s, watch_pid):
+def _run_headless_fallback(duration_s, started, auto_close, remaining_time_delay_s, watch_pid):
     start_ts = started if started is not None else time.time()
-    deadline = start_ts + duration_s + max(0.0, float(self_destruct_delay_s))
+    deadline = start_ts + duration_s + max(0.0, float(remaining_time_delay_s))
     prev_sigterm = None
     sigterm = getattr(signal, "SIGTERM", None)
     if sigterm is not None:
@@ -115,7 +115,7 @@ def _run_headless_fallback(duration_s, started, auto_close, self_destruct_delay_
 
 
 class TimerApp:
-    def __init__(self, root, name="", duration_s=DEFAULT_MINS * 60, started=None, auto_close=True, self_destruct_delay_s=0.0, watch_pid=None):
+    def __init__(self, root, name="", duration_s=DEFAULT_MINS * 60, started=None, auto_close=True, remaining_time_delay_s=0.0, watch_pid=None):
         self.root = root
         self.name = name or self._detect_name()
         self.duration_s = float(duration_s)
@@ -123,9 +123,9 @@ class TimerApp:
         self.auto_close = auto_close
         self.watch_pid = watch_pid
         try:
-            self.self_destruct_delay_s = max(0.0, float(self_destruct_delay_s))
+            self.remaining_time_delay_s = max(0.0, float(remaining_time_delay_s))
         except (TypeError, ValueError):
-            self.self_destruct_delay_s = 0.0
+            self.remaining_time_delay_s = 0.0
         self.tray = None
         self._saved_geometry = None
 
@@ -229,10 +229,10 @@ class TimerApp:
                 self.status_label.config(text="✓ Quest time complete (keep open if needed)", fg=ACCENT_COLOR)
                 if self.watch_pid is not None:
                     self.root.after(1000, self._tick)
-            elif self.self_destruct_delay_s > 0:
-                eff = self.duration_s + self.self_destruct_delay_s - elapsed
+            elif self.remaining_time_delay_s > 0:
+                eff = self.duration_s + self.remaining_time_delay_s - elapsed
                 if eff > 0:
-                    self.status_label.config(text=f"✓ Quest complete! Self-destruct in {math.ceil(eff)}s...", fg=ACCENT_COLOR)
+                    self.status_label.config(text=f"✓ Quest complete! Remaining time in {math.ceil(eff)}s...", fg=ACCENT_COLOR)
                     self.root.after(int(min(1000, max(50, eff * 1000))), self._tick)
                 else:
                     self.stop_and_exit()
@@ -296,7 +296,7 @@ name = ""
 duration_s = float(DEFAULT_MINS * 60)
 started = None
 auto_close = True
-self_destruct_delay_s = 0.0
+remaining_time_delay_s = 0.0
 watch_pid = None
 
 for i, arg in enumerate(sys.argv):
@@ -314,9 +314,9 @@ for i, arg in enumerate(sys.argv):
             pass
     elif arg == "--auto-close" and i + 1 < len(sys.argv):
         auto_close = sys.argv[i + 1] in ("1", "true", "True")
-    elif arg == "--self-destruct-delay" and i + 1 < len(sys.argv):
+    elif arg in ("--remaining-time-delay", "--self-destruct-delay") and i + 1 < len(sys.argv):
         try:
-            self_destruct_delay_s = max(0.0, float(sys.argv[i + 1]))
+            remaining_time_delay_s = max(0.0, float(sys.argv[i + 1]))
         except ValueError:
             pass
     elif arg == "--watch-pid" and i + 1 < len(sys.argv):
@@ -326,14 +326,14 @@ for i, arg in enumerate(sys.argv):
             pass
 
 if tk is None:
-    _run_headless_fallback(duration_s, started, auto_close, self_destruct_delay_s, watch_pid)
+    _run_headless_fallback(duration_s, started, auto_close, remaining_time_delay_s, watch_pid)
 else:
     try:
         root = tk.Tk()
     except tk.TclError:
-        _run_headless_fallback(duration_s, started, auto_close, self_destruct_delay_s, watch_pid)
+        _run_headless_fallback(duration_s, started, auto_close, remaining_time_delay_s, watch_pid)
     else:
-        TimerApp(root, name=name, duration_s=duration_s, started=started, auto_close=auto_close, self_destruct_delay_s=self_destruct_delay_s, watch_pid=watch_pid)
+        TimerApp(root, name=name, duration_s=duration_s, started=started, auto_close=auto_close, remaining_time_delay_s=remaining_time_delay_s, watch_pid=watch_pid)
         root.mainloop()
 '''
 
@@ -1001,15 +1001,15 @@ class GameFaker:
         headless: bool | None = None,
         control_file: Path | None = None,
         grace_s: float | None = None,
-        self_destruct_delay_s: float | None = None,
+        remaining_time_delay_s: float | None = None,
     ) -> "subprocess.Popen | None":
         """Launch the fake game process in background.
 
         Returns the Popen object (truthy) on success, or None on failure.
         When *announce* is false, the caller reports the launch itself.
-        ``duration_s`` is the clean quest time; *self_destruct_delay_s*
-        (default: the SELF_DESTRUCT_DELAY setting) is how long the process
-        stays alive after the countdown reaches 00:00 before destructing.
+        ``duration_s`` is the clean quest time; *remaining_time_delay_s*
+        (default: the REMAINING_TIME_DELAY setting) is how long the process
+        stays alive after the countdown reaches 00:00 before auto-closing.
         """
         use_headless = self.headless if headless is None else bool(headless)
         if duration_s is None:
@@ -1027,11 +1027,11 @@ class GameFaker:
             close_flag = "1" if auto_close else "0"
             dur = float(duration_s)
             dur_str = str(int(dur)) if dur.is_integer() else str(dur)
-            if self_destruct_delay_s is None:
-                delay = config.self_destruct_delay_s()
+            if remaining_time_delay_s is None:
+                delay = config.remaining_time_delay_s()
             else:
                 try:
-                    delay = max(0.0, float(self_destruct_delay_s))
+                    delay = max(0.0, float(remaining_time_delay_s))
                 except (TypeError, ValueError):
                     delay = 0.0
             delay_str = str(int(delay)) if float(delay).is_integer() else str(delay)
@@ -1045,7 +1045,7 @@ class GameFaker:
                     "--duration", dur_str,
                     "--started", start_str,
                     "--auto-close", close_flag,
-                    "--self-destruct-delay", delay_str,
+                    "--remaining-time-delay", delay_str,
                 ]
             else:
                 script_name = HEADLESS_TIMER_SCRIPT if use_headless else TIMER_SCRIPT
@@ -1057,7 +1057,7 @@ class GameFaker:
                     "--duration", dur_str,
                     "--started", start_str,
                     "--auto-close", close_flag,
-                    "--self-destruct-delay", delay_str,
+                    "--remaining-time-delay", delay_str,
                 ]
             if control_file is not None:
                 args.extend(["--control-file", str(control_file)])
@@ -1091,7 +1091,7 @@ class GameFaker:
                     "--duration", dur_str,
                     "--started", start_str,
                     "--auto-close", close_flag,
-                    "--self-destruct-delay", delay_str,
+                    "--remaining-time-delay", delay_str,
                     "--watch-pid", str(proc.pid),
                 ]
                 if control_file is not None:

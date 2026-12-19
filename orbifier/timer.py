@@ -68,11 +68,11 @@ def _run_headless_fallback(
     duration_s: float,
     started: float | None,
     auto_close: bool,
-    self_destruct_delay_s: float,
+    remaining_time_delay_s: float,
     watch_pid: int | None = None,
 ) -> None:
     start_ts = started if started is not None else time.time()
-    deadline = start_ts + duration_s + max(0.0, float(self_destruct_delay_s))
+    deadline = start_ts + duration_s + max(0.0, float(remaining_time_delay_s))
     prev_sigterm = None
     sigterm = getattr(signal, "SIGTERM", None)
     if sigterm is not None:
@@ -110,7 +110,7 @@ class TimerApp:
         duration_s: float = DEFAULT_MINS * 60,
         started: float | None = None,
         auto_close: bool = True,
-        self_destruct_delay_s: float = 0.0,
+        remaining_time_delay_s: float = 0.0,
         watch_pid: int | None = None,
     ):
         self.root = root
@@ -120,9 +120,9 @@ class TimerApp:
         self.auto_close = auto_close
         self.watch_pid = watch_pid
         try:
-            self.self_destruct_delay_s = max(0.0, float(self_destruct_delay_s))
+            self.remaining_time_delay_s = max(0.0, float(remaining_time_delay_s))
         except (TypeError, ValueError):
-            self.self_destruct_delay_s = 0.0
+            self.remaining_time_delay_s = 0.0
         self.tray = None
         self._saved_geometry = None
 
@@ -241,11 +241,11 @@ class TimerApp:
                 self.status_label.config(text="✓ Quest time complete (keep open if needed)", fg=ACCENT_COLOR)
                 if self.watch_pid is not None:
                     self.root.after(1000, self._tick)
-            elif self.self_destruct_delay_s > 0:
-                eff = self.duration_s + self.self_destruct_delay_s - elapsed
+            elif self.remaining_time_delay_s > 0:
+                eff = self.duration_s + self.remaining_time_delay_s - elapsed
                 if eff > 0:
                     self.status_label.config(
-                        text=f"✓ Quest complete! Self-destruct in {math.ceil(eff)}s...",
+                        text=f"✓ Quest complete! Remaining time in {math.ceil(eff)}s...",
                         fg=ACCENT_COLOR,
                     )
                     self.root.after(int(min(1000, max(50, eff * 1000))), self._tick)
@@ -319,14 +319,14 @@ def run_timer():
     duration_s = float(DEFAULT_MINS * 60)
     started = None
     auto_close = True
-    self_destruct_delay_s = 0.0
+    remaining_time_delay_s = 0.0
     watch_pid = None
 
     try:
         from . import config
         duration_s = float(getattr(config, "QUEST_MINUTES", DEFAULT_MINS) * 60)
         auto_close = bool(getattr(config, "AUTO_CLOSE", True))
-        self_destruct_delay_s = float(config.self_destruct_delay_s())
+        remaining_time_delay_s = float(config.remaining_time_delay_s())
     except Exception:
         pass
 
@@ -350,9 +350,9 @@ def run_timer():
                 pass
         elif arg == "--auto-close" and i + 1 < len(sys.argv):
             auto_close = sys.argv[i + 1] in ("1", "true", "True")
-        elif arg == "--self-destruct-delay" and i + 1 < len(sys.argv):
+        elif arg in ("--remaining-time-delay", "--self-destruct-delay") and i + 1 < len(sys.argv):
             try:
-                self_destruct_delay_s = max(0.0, float(sys.argv[i + 1]))
+                remaining_time_delay_s = max(0.0, float(sys.argv[i + 1]))
             except ValueError:
                 pass
         elif arg == "--watch-pid" and i + 1 < len(sys.argv):
@@ -362,15 +362,15 @@ def run_timer():
                 pass
 
     if tk is None:
-        _run_headless_fallback(duration_s, started, auto_close, self_destruct_delay_s, watch_pid)
+        _run_headless_fallback(duration_s, started, auto_close, remaining_time_delay_s, watch_pid)
         return
 
     try:
         root = tk.Tk()
     except tk.TclError:
-        _run_headless_fallback(duration_s, started, auto_close, self_destruct_delay_s, watch_pid)
+        _run_headless_fallback(duration_s, started, auto_close, remaining_time_delay_s, watch_pid)
         return
     TimerApp(root, name=name, duration_s=duration_s, started=started,
-             auto_close=auto_close, self_destruct_delay_s=self_destruct_delay_s,
+             auto_close=auto_close, remaining_time_delay_s=remaining_time_delay_s,
              watch_pid=watch_pid)
     root.mainloop()
