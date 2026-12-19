@@ -65,6 +65,8 @@ Discord has to be running. Don't run Orbifier as administrator, or Discord can't
 
 The [guide](docs/GUIDE.md) covers Steam quests, the full CLI and building.
 
+For quest availability and details, check [r/DiscordQuests](https://www.reddit.com/r/DiscordQuests).
+
 ## Settings
 
 Change these in **SETTINGS** or with `orbifier-cli config set <key> <value>`.
