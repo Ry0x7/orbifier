@@ -421,10 +421,10 @@ def test_config_show_set_and_reset(isolated_env, capsys):
         assert cli.cli_main(["config", "set", "auto-close", "off", "--json"], session_store=isolated_env["store"]) == 0
         assert json.loads(capsys.readouterr().out)["updated"] == {"AUTO_CLOSE": False}
 
-        assert cli.cli_main(["config", "set", "self-destruct-delay", "20s", "--json"], session_store=isolated_env["store"]) == 0
-        assert json.loads(capsys.readouterr().out)["updated"] == {"SELF_DESTRUCT_DELAY": 20}
-        assert config.SELF_DESTRUCT_DELAY == 20
-        assert config.self_destruct_delay_s() == 20.0
+        assert cli.cli_main(["config", "set", "remaining-time-delay", "20s", "--json"], session_store=isolated_env["store"]) == 0
+        assert json.loads(capsys.readouterr().out)["updated"] == {"REMAINING_TIME_DELAY": 20}
+        assert config.REMAINING_TIME_DELAY == 20
+        assert config.remaining_time_delay_s() == 20.0
 
         assert cli.cli_main(["config", "--json"], session_store=isolated_env["store"]) == 0
         shown = json.loads(capsys.readouterr().out)
@@ -435,6 +435,16 @@ def test_config_show_set_and_reset(isolated_env, capsys):
         reset = json.loads(capsys.readouterr().out)
         assert reset["ok"] is True
         assert config.QUEST_MINUTES == base_minutes
+    finally:
+        config.reset_overrides()
+
+
+def test_config_set_accepts_legacy_self_destruct_delay_alias(isolated_env, capsys):
+    try:
+        assert cli.cli_main(["config", "set", "self-destruct-delay", "20s", "--json"], session_store=isolated_env["store"]) == 0
+        assert json.loads(capsys.readouterr().out)["updated"] == {"REMAINING_TIME_DELAY": 20}
+        assert config.REMAINING_TIME_DELAY == 20
+        assert config.remaining_time_delay_s() == 20.0
     finally:
         config.reset_overrides()
 
@@ -532,7 +542,7 @@ def test_e2e_live_headless_launch_live_timer_update_and_stop(tmp_path, monkeypat
         runtime_dir = faker._source_runtime_dir(out_dir)
         assert not (runtime_dir / faker.TCL_HELPER_DIR).exists()
 
-        # Live adjust self-destruct timer (+10m, then auto-close OFF).
+        # Live adjust the remaining-time timer (+10m, then auto-close OFF).
         assert cli.cli_main(["timer", "1", "+10", "--json"], session_store=store) == 0
         updated = json.loads(capsys.readouterr().out)["updated"][0]
         assert updated["remaining_s"] > 800

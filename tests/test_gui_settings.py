@@ -40,7 +40,7 @@ def test_settings_and_home_fit_minimum_window(app):
 
 def test_settings_screen_seeds_from_config(app, monkeypatch):
     monkeypatch.setattr(config, "QUEST_MINUTES", 33.0)
-    monkeypatch.setattr(config, "SELF_DESTRUCT_DELAY", 45)
+    monkeypatch.setattr(config, "REMAINING_TIME_DELAY", 45)
     monkeypatch.setattr(config, "AUTO_CLOSE", False)
     monkeypatch.setattr(config, "AUTO_CLEAN", False)
     monkeypatch.setattr(config, "CLOSE_QUESTS_ON_EXIT", False)
@@ -72,10 +72,10 @@ def test_save_writes_json_and_applies(app, tmp_path, monkeypatch):
     app.settings_save()
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data["QUEST_MINUTES"] == 25.0
-    assert data["SELF_DESTRUCT_DELAY"] == 30
+    assert data["REMAINING_TIME_DELAY"] == 30
     assert data["AUTO_CLEAN"] is False
     assert config.QUEST_MINUTES == 25.0
-    assert config.SELF_DESTRUCT_DELAY == 30
+    assert config.REMAINING_TIME_DELAY == 30
     assert config.AUTO_CLOSE is False
     assert config.AUTO_CLEAN is False
     assert config.CLOSE_QUESTS_ON_EXIT is False

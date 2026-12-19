@@ -65,6 +65,8 @@ Discord has to be running. Don't run Orbifier as administrator, or Discord can't
 
 The [guide](docs/GUIDE.md) covers Steam quests, the full CLI and building.
 
+For quest availability and details, check [r/DiscordQuests](https://www.reddit.com/r/DiscordQuests).
+
 ## Settings
 
 Change these in **SETTINGS** or with `orbifier-cli config set <key> <value>`.
@@ -80,7 +82,7 @@ Change these in **SETTINGS** or with `orbifier-cli config set <key> <value>`.
 | `SLEEP_LONG` | `2.0` | Long console pause, seconds. |
 | `MAX_SEARCH_RESULTS` | `50` | Results per database search. |
 | `QUEST_MINUTES` | `15` | Countdown length when the quest doesn't set one. |
-| `SELF_DESTRUCT_DELAY` | `15` | Extra seconds after 00:00 before auto-close (0 to 3600). |
+| `REMAINING_TIME_DELAY` | `15` | Extra remaining time after 00:00 before auto-close (0 to 3600). |
 | `AUTO_CLOSE` | `True` | Close the game process when time is up. |
 | `AUTO_CLEAN` | `True` | Delete the game file after any stop. |
 | `CLOSE_QUESTS_ON_EXIT` | `True` | Stop quests when Orbifier closes. |

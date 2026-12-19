@@ -65,7 +65,7 @@ orbifier-cli config reset
 
 CLI launches have no timer window. They run a windowless keep-alive that Discord can still detect.
 
-The process closes `SELF_DESTRUCT_DELAY` seconds after the countdown ends, so a 15 minute quest lives 15m15s by default. This only applies with auto-close on.
+The process closes `REMAINING_TIME_DELAY` seconds after the countdown ends, so a 15 minute quest lives 15m15s by default. This only applies with auto-close on.
 
 Quest Board menu keys: `<num>` details, `d <num>` desktop, `s <num>` Steam, `r <REGION>` region, `/<text>` search, `a` all tasks, `t <mins>` timer, `ref` refresh.
 

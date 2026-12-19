@@ -237,7 +237,7 @@ def credits_text(c=Colors, enter_prompt=True) -> str:
     • Find Steam app IDs at https://steamdb.info
     • Launch as many quests as you need; each appears in ACTIVE QUESTS.
     • Each launch uses the timer in SETTINGS (default: {config.QUEST_MINUTES:g} minutes,
-      self-destruct {config.self_destruct_delay_s():g}s after 00:00 when auto-close is on).
+      remaining-time delay {config.remaining_time_delay_s():g}s after 00:00 when auto-close is on).
 
     {c.BOLD}{c.RED}WARNING - EDUCATIONAL USE ONLY - USE AT YOUR OWN RISK{c.RESET}
     • You are responsible for complying with Discord's Terms of Service.

@@ -11,13 +11,17 @@ import math
 import os
 from pathlib import Path
 
-SETTINGS_KEYS = ("QUEST_MINUTES", "SELF_DESTRUCT_DELAY", "AUTO_CLOSE", "AUTO_CLEAN",
+SETTINGS_KEYS = ("QUEST_MINUTES", "REMAINING_TIME_DELAY", "AUTO_CLOSE", "AUTO_CLEAN",
                  "CLOSE_QUESTS_ON_EXIT", "OUTPUT_DIR", "CHECK_UPDATES")
 
 BOOLEAN_KEYS = ("AUTO_CLOSE", "AUTO_CLEAN", "CLOSE_QUESTS_ON_EXIT", "CHECK_UPDATES")
 
 MINUTES_MESSAGE = "QUEST_MINUTES must be between 1 and 1440 minutes."
-DELAY_MESSAGE = "SELF_DESTRUCT_DELAY must be between 0 and 3600 seconds."
+DELAY_MESSAGE = "REMAINING_TIME_DELAY must be between 0 and 3600 seconds."
+
+# Settings files saved before the rename use this key. It is still read
+# (and stored under the new key) so existing single-file settings keep working.
+LEGACY_DELAY_KEY = "SELF_DESTRUCT_DELAY"
 
 
 class SettingsError(ValueError):
@@ -52,6 +56,9 @@ def validate(values: dict) -> dict:
     if not isinstance(values, dict):
         raise SettingsError("Settings must be a JSON object.")
 
+    if LEGACY_DELAY_KEY in values and "REMAINING_TIME_DELAY" not in values:
+        values = {**values, "REMAINING_TIME_DELAY": values[LEGACY_DELAY_KEY]}
+
     valid: dict = {}
     for key in SETTINGS_KEYS:
         if key not in values:
@@ -68,7 +75,7 @@ def validate(values: dict) -> dict:
             if not math.isfinite(minutes) or not 1 <= minutes <= 1440:
                 raise SettingsError(MINUTES_MESSAGE)
             valid[key] = minutes
-        elif key == "SELF_DESTRUCT_DELAY":
+        elif key == "REMAINING_TIME_DELAY":
             if isinstance(value, bool):
                 raise SettingsError(DELAY_MESSAGE)
             try:
@@ -118,6 +125,9 @@ def load_overrides() -> dict:
     if not isinstance(raw, dict):
         LOAD_ERROR = f"Could not read settings from {path}: expected a JSON object."
         return {}
+
+    if LEGACY_DELAY_KEY in raw and "REMAINING_TIME_DELAY" not in raw:
+        raw = {**raw, "REMAINING_TIME_DELAY": raw[LEGACY_DELAY_KEY]}
 
     loaded: dict = {}
     problems: list[str] = []

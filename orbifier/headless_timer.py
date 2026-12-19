@@ -17,9 +17,9 @@ code, so the two paths cannot drift apart.
 
 Live control file (JSON, replaced atomically by the launcher):
     {"duration_s": float, "started": float, "auto_close": bool, "stop": bool,
-     "self_destruct_delay_s": float}
+     "remaining_time_delay_s": float}
 ``duration_s`` is the clean quest time; with auto-close on, the process
-exits ``self_destruct_delay_s`` seconds after it elapses.
+exits ``remaining_time_delay_s`` seconds after it elapses.
 """
 
 HEADLESS_TIMER_PYW_CODE = r'''# Orbifier headless fake game process: off-screen keep-alive window for Discord.
@@ -62,12 +62,12 @@ def _as_bool(value, default):
 
 
 def write_control_state(path, *, duration_s, started, auto_close, stop=False,
-                        self_destruct_delay_s=0.0):
+                        remaining_time_delay_s=0.0):
     """Atomically replace the control file a running keep-alive watches."""
     path = Path(path)
     state = {"duration_s": float(duration_s), "started": float(started),
              "auto_close": bool(auto_close), "stop": bool(stop),
-             "self_destruct_delay_s": float(self_destruct_delay_s)}
+             "remaining_time_delay_s": float(remaining_time_delay_s)}
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
     try:
@@ -100,10 +100,15 @@ def read_control_state(path):
     if not isinstance(data, dict):
         return None
     state = {}
-    for key in ("duration_s", "started", "self_destruct_delay_s"):
+    for key in ("duration_s", "started", "remaining_time_delay_s"):
         value = _as_float(data.get(key), None)
         if value is not None:
             state[key] = value
+    if "remaining_time_delay_s" not in state:
+        # Legacy key accepted from control files written before the rename.
+        value = _as_float(data.get("self_destruct_delay_s"), None)
+        if value is not None:
+            state["remaining_time_delay_s"] = value
     for key in ("auto_close", "stop"):
         value = _as_bool(data.get(key), None)
         if value is not None:
@@ -115,7 +120,7 @@ def parse_args(argv=None):
     """Launch settings from *argv* (default: sys.argv[1:]); unknown flags are ignored."""
     args = list(sys.argv[1:] if argv is None else argv)
     settings = {"name": "", "duration_s": DEFAULT_MINS * 60.0, "started": None,
-                "auto_close": True, "control_file": None, "self_destruct_delay_s": 0.0,
+                "auto_close": True, "control_file": None, "remaining_time_delay_s": 0.0,
                 "watch_pid": None}
     i = 0
     while i < len(args):
@@ -148,8 +153,8 @@ def parse_args(argv=None):
                 settings["control_file"] = value
                 i += 2
                 continue
-            if flag == "--self-destruct-delay":
-                settings["self_destruct_delay_s"] = _as_float(value, 0.0)
+            if flag in ("--remaining-time-delay", "--self-destruct-delay"):
+                settings["remaining_time_delay_s"] = _as_float(value, 0.0)
                 i += 2
                 continue
             if flag == "--watch-pid":
@@ -240,7 +245,7 @@ def make_next_wait(settings):
     """
     state = {"duration_s": settings["duration_s"], "started": settings["started"],
              "auto_close": settings["auto_close"], "stop": False,
-             "self_destruct_delay_s": settings.get("self_destruct_delay_s", 0.0)}
+             "remaining_time_delay_s": settings.get("remaining_time_delay_s", 0.0)}
     path = settings["control_file"]
     watch_pid = settings.get("watch_pid")
     seen = None
@@ -265,7 +270,7 @@ def make_next_wait(settings):
         if not state["auto_close"]:
             return POLL_S
         elapsed = time.time() - state["started"]
-        deadline = state["duration_s"] + max(0.0, state.get("self_destruct_delay_s", 0.0))
+        deadline = state["duration_s"] + max(0.0, state.get("remaining_time_delay_s", 0.0))
         if elapsed >= deadline:
             return None
         return min(POLL_S, deadline - elapsed)

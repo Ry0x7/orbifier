@@ -34,12 +34,17 @@ CONFIG_KEY_ALIASES: dict[str, str] = {
     "mins": "QUEST_MINUTES",
     "timer": "QUEST_MINUTES",
     "duration": "QUEST_MINUTES",
-    "self_destruct_delay": "SELF_DESTRUCT_DELAY",
-    "self-destruct-delay": "SELF_DESTRUCT_DELAY",
-    "self-destruct": "SELF_DESTRUCT_DELAY",
-    "self_destruct": "SELF_DESTRUCT_DELAY",
-    "destruct-delay": "SELF_DESTRUCT_DELAY",
-    "destruct": "SELF_DESTRUCT_DELAY",
+    "remaining_time_delay": "REMAINING_TIME_DELAY",
+    "remaining-time-delay": "REMAINING_TIME_DELAY",
+    "remaining-time": "REMAINING_TIME_DELAY",
+    "remaining_time": "REMAINING_TIME_DELAY",
+    # Legacy aliases kept so existing scripts still work after the rename.
+    "self_destruct_delay": "REMAINING_TIME_DELAY",
+    "self-destruct-delay": "REMAINING_TIME_DELAY",
+    "self-destruct": "REMAINING_TIME_DELAY",
+    "self_destruct": "REMAINING_TIME_DELAY",
+    "destruct-delay": "REMAINING_TIME_DELAY",
+    "destruct": "REMAINING_TIME_DELAY",
     "auto_close": "AUTO_CLOSE",
     "auto-close": "AUTO_CLOSE",
     "autoclose": "AUTO_CLOSE",
@@ -97,7 +102,7 @@ def parse_setting_value(key: str, raw: str):
             raise ValueError(user_settings.MINUTES_MESSAGE) from exc
         validated = user_settings.validate({key: mins})
         return validated[key]
-    if key == "SELF_DESTRUCT_DELAY":
+    if key == "REMAINING_TIME_DELAY":
         token = str(raw).strip()
         if token[-1:] in ("s", "S"):
             token = token[:-1]
@@ -244,7 +249,7 @@ def _sync_tracker_record(tracker: QuestTracker, rec) -> None:
             elapsed = max(0.0, tracker._clock() - quest.started)
             quest.duration = elapsed + rec.remaining()
             quest.auto_close = rec.auto_close
-            quest.self_destruct_delay_s = rec.self_destruct_delay_s
+            quest.remaining_time_delay_s = rec.remaining_time_delay_s
 
 
 # ── Interactive modes ─────────────────────────────────────────────────────────
@@ -317,7 +322,7 @@ def _manual_mode_fast(
             cleanup_files=helpers,
             control_file=control_file,
             wall_started=start_time,
-            self_destruct_delay_s=config.self_destruct_delay_s(),
+            remaining_time_delay_s=config.remaining_time_delay_s(),
         )
         rec_id = None
         if getattr(proc, "pid", None):
@@ -344,7 +349,7 @@ def _manual_mode_fast(
 
 
 def _active_quests_mode(session_store: SessionStore, tracker: QuestTracker) -> None:
-    """View running quests and adjust their self-destruct / auto-close timers live."""
+    """View running quests and adjust their remaining time / auto-close timers live."""
     while True:
         records = session_store.list_active(prune=True)
         ui.print_boxed_title("ACTIVE QUESTS & TIMER", width=70, color=Colors.GREEN)
@@ -435,7 +440,7 @@ def _settings_mode() -> None:
             val = vals[key]
             if key == "QUEST_MINUTES":
                 display = f"{val:g} min"
-            elif key == "SELF_DESTRUCT_DELAY":
+            elif key == "REMAINING_TIME_DELAY":
                 display = f"{val:g}s after 00:00"
             else:
                 display = val or "(Desktop default)"
