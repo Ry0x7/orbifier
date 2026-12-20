@@ -6,7 +6,15 @@
 # sys.executable itself to create the fake game exes, which re-launch it
 # with --headless-timer.
 
+import os
+import sys
+
 from PyInstaller.utils.hooks import collect_submodules
+
+sys.path.insert(0, SPECPATH)
+from exe_version_info import make_version_info, read_canonical_version
+
+VERSION = read_canonical_version(os.path.join(SPECPATH, 'settings.py'))
 
 GUI_MODULES = ('orbifier.gui', 'orbifier.timer', 'orbifier.tray')
 
@@ -44,4 +52,11 @@ exe = EXE(
     console=True,
     disable_windowed_traceback=False,
     icon='docs/orbifier.ico',
+    version=make_version_info(
+        product_name='Orbifier',
+        file_description='Orbifier CLI - terminal-only Discord quest activity timer',
+        internal_name='orbifier-cli',
+        original_filename='orbifier-cli.exe',
+        version=VERSION,
+    ),
 )
